@@ -229,6 +229,23 @@ export const PROVIDERS = [
     "postsAfterDays": 18
   },
   {
+    "id": "northpointe",
+    "name": "Northpointe Bank",
+    "match": [
+      "https://web5.secureinternetbank.com/*"
+    ],
+    "listUrl": "https://web5.secureinternetbank.com/PBI_PBI1151/Login/072413926",
+    "pageFile": "providers/northpointe.page.js",
+    "fileName": "{date} Northpointe Bank {title}.pdf",
+    "family": "fetch",
+    "guide": {
+      "signIn": [
+        "Sign in to Northpointe personal banking here.",
+        "Statement Sweep then opens Documents in this tab by itself."
+      ]
+    }
+  },
+  {
     "id": "optum",
     "name": "Optum Bank",
     "match": [

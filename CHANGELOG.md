@@ -5,6 +5,14 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Northpointe Bank (personal banking) is a new site. Sign in once in its
+  tab, and Statement Sweep opens Documents there by itself and saves each
+  account's statements, notices and tax forms, All In One Loan included.
+  Northpointe's search reaches back about a year for statements and three
+  years for tax forms, so the first sync saves only that much; anything
+  older has to be saved by hand. Each statement can take most of a minute
+  to arrive. Year-end tax forms (such as the 1098) are named beside the
+  count for now, to save by hand, until one shows which tax year it is for.
 - Settings is shorter and calmer. File naming is two menus and an example:
   each menu shows what its choices give when opened, the pattern box and
   its tools appear only for Custom, and rules for one site wait behind
