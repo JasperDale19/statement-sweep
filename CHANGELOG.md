@@ -5,6 +5,11 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Chase Business now saves Chase Ink business credit card statements.
+  Chase names these cards "INK BUSINESS …" without the word "card", so
+  Chase Business passed over them and Chase (personal) did not read them
+  either. They are saved as "Business Card" statements, like other
+  business cards. Chase (personal) still leaves them to Chase Business.
 - Northpointe Bank (personal banking) is a new site. Sign in once in its
   tab, and Statement Sweep opens Documents there by itself and saves each
   account's statements, notices and tax forms, All In One Loan included.
