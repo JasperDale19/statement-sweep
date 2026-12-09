@@ -110,7 +110,9 @@ class Bank:
         q = parse_qs(url.query)
         fields = {k: v[0] for k, v in parse_qs(req.post_data or "").items()} if req.method == "POST" else {}
         self.asked.append((req.method, url.path, q, fields))
-        html = lambda body, status=200: route.fulfill(status=status, content_type="text/html; charset=utf-8", body=body)
+        def html(body, status=200):
+            return route.fulfill(status=status, content_type="text/html; charset=utf-8", body=body)
+
         path = url.path
         if path.startswith("/PBI_PBI1151/") and path != LOGIN and "Token" not in q:
             return html(SECURITY_PAGE)
@@ -180,7 +182,13 @@ def page(title, body):
 
 
 def home():
-    return page("Home", f"<h1>Home</h1><h2>Accounts</h2>{accounts()}")
+    # As the live home page shows them: the account's name alone as the link,
+    # its masked number beside it, not in it.
+    tiles = "".join(
+        f'<div class="tile"><a href="{HOST}/PBI_PBI1151/Account/Detail/{a}?Token=T{n}">{name}</a>'
+        f'<dl><dt>Account</dt><dd>XXXX{LAST4[a]}</dd></dl></div>'
+        for a, n, name in ((ACCT_A, 2, "ALL IN ONE CHECKING"), (ACCT_B, 3, "All In One Loan")))
+    return page("Home", f"<h1>Home</h1><h2>Accounts</h2>{tiles}")
 
 
 def detail(acct):
@@ -290,7 +298,7 @@ def test_a_walk_on_a_page_with_no_account_stops(tab):
     bank = Bank()
     tab.route("**/*", bank.respond)
     tab.goto(HOST + "/PBI_PBI1151?Token=T1")
-    tab.evaluate("document.querySelector('ul.list--unstyled').remove()")
+    tab.evaluate("document.querySelectorAll('.tile').forEach((t) => t.remove())")
     inject(tab)
     got = call(tab, "readList", {"walk": True})
     assert got["state"] == "stopped" and "account" in got["why"].lower()

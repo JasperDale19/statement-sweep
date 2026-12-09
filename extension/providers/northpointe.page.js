@@ -44,7 +44,6 @@
   const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const ACCOUNT_PATH = /^\/PBI_PBI1151\/Account\/(Detail|Documents)\/([0-9a-f-]{36})$/i;
   const MASKED = /^X+([0-9]{4})$/;
-  const ACCOUNT_LABEL = /[–-]\s*X+[0-9]{4}$/;
   const KIND = /^[0-9]{1,6}$/;
   const MDY = /^([0-9]{1,2})\/([0-9]{1,2})\/([0-9]{4})$/;
   // "304 - Rendered DDA Account Statements - 12/1/2026 - <account> - <name>"
@@ -146,7 +145,9 @@
     const docsTab = links.filter((a) => tidy(a.textContent) === "Documents" && ownLink(a) === "documents");
     if (docsTab.length === 1) return press(docsTab[0], "Documents");
     if (docsTab.length > 1) return stop("Northpointe's page shows more than one Documents link, so none was pressed.");
-    const account = links.find((a) => ownLink(a) === "detail" && ACCOUNT_LABEL.test(tidy(a.textContent)));
+    // The home page names an account by its name alone, its masked number
+    // beside the link, not in it.
+    const account = links.find((a) => ownLink(a) === "detail");
     if (!account) return stop("No Northpointe account was on this page to open, so nothing was read.");
     return press(account, "account");
   }
