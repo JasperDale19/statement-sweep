@@ -44,3 +44,10 @@
 987-654-321  # stand-in TreasuryDirect account (B-987-654-321)
 1234-5678-9012  # counting digits in grouped-number masking examples (log.js, test_log.py)
 1234 5678 9012 3456  # counting digits in grouped-number masking examples (test_log.py)
+072413926  # Northpointe Bank's public routing number, in its sign-in address
+8880001111  # stand-in Northpointe account number
+8880002222  # stand-in Northpointe account number
+1525-1111  # stand-in Northpointe document id (kind-last4)
+1525-9999  # stand-in Northpointe document id (kind-last4)
+1575-2222  # stand-in Northpointe document id (kind-last4)
+14882-2222  # stand-in Northpointe document id (kind-last4)
