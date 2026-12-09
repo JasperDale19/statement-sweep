@@ -5,6 +5,11 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Chase Business now saves Chase Ink business credit card statements.
+  Chase names these cards "INK BUSINESS …" without the word "card", so
+  Chase Business passed over them and Chase (personal) did not read them
+  either. They are saved as "Business Card" statements, like other
+  business cards. Chase (personal) still leaves them to Chase Business.
 - Settings is shorter and calmer. File naming is two menus and an example:
   each menu shows what its choices give when opened, the pattern box and
   its tools appear only for Custom, and rules for one site wait behind

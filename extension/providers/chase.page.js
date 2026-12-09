@@ -54,9 +54,9 @@
   // Chase Business's account menu, a[id^="bottom-"] (its survey).
   const MENU_ENTRY = "a[id^='bottom-']";
   // What Chase Business reads as its own: an account named business, a
-  // business checking ("BUS COMPLETE CHK"), and a cardholder's entry under a
-  // business card ("J. SURNAME (...1234)").
-  const BUSINESS = /\bBUS(INESS)?\b|\bCHK\b/i;
+  // business checking ("BUS COMPLETE CHK"), an Ink card ("INK CASH"), and a
+  // cardholder's entry under a business card ("J. SURNAME (...1234)").
+  const BUSINESS = /\bBUS(INESS)?\b|\bCHK\b|\bINK\b/i;
   const CARDHOLDER = /^[A-Z]\.\s+[A-Z][A-Z'’-]*(\s+[A-Z][A-Z'’-]*)*\s*\(\s*\.{2,}\s*\d{4}\s*\)$/;
   const BUSINESS_ONLY = "Chase's Statements & documents shows only business accounts in this sign-in, and Chase Business saves those. If your personal card is under another Chase profile or sign-in, switch to it in this tab and sweep again; if not, untick Chase.";
 
