@@ -35,10 +35,16 @@
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text ? text : null;
   }
 
-  // A title as the kind of document it names: without month names, numbers
-  // or case, so "Loan Periodic Statement July 2026" reads as each month's.
+  // A title as the kind of document it names: in lower case, without
+  // punctuation, month names, or the year of its own date or the one
+  // before, so "Loan Periodic Statement July 2026" reads as every month's
+  // while "2024 Tax Reporting" and "2025 Tax Reporting" stay apart.
   const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b/g;
-  const titleKind = (title) => tidy(String(title).toLowerCase().replace(MONTHS, " ").replace(/[0-9]+/g, " "));
+  function titleKind(title, date) {
+    const year = Number(date.slice(0, 4));
+    const own = new RegExp(`\\b(${year}|${year - 1})\\b`, "g");
+    return tidy(String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(MONTHS, " ").replace(own, " "));
+  }
 
   // The first 16 hex digits of a text's SHA-256.
   async function digest(text) {
@@ -239,18 +245,18 @@
     // A digest, so no title reaches a log; the kind leads, so "tax" is where
     // isTaxDocument looks. Documents alike in all of this cannot be told
     // apart from one session to the next, so each adds the bank's id of this
-    // session (as one word, so none of its parts reads as a tax form's
-    // number): they may be saved again, but neither is ever skipped.
+    // session. Each hex part follows a letter, so no part of it reads as a
+    // tax form's number: they may be saved again, but neither is skipped.
     const docs = [];
     for (const { id: docId, date, title, kind, account } of read.entries) {
       const name = named.names.get(account);
-      const sort = await digest(titleKind(title));
-      docs.push({ id: `${kind}-x${named.tails.get(account)}-${date}-${sort}`, docId, date, kind,
+      const sort = await digest(titleKind(title, date));
+      docs.push({ id: `${kind}-x${named.tails.get(account)}-${date}-t${sort}`, docId, date, kind,
         title: name ? `${title} ${name}` : title, method: "fetch" });
     }
     const count = new Map();
     for (const d of docs) count.set(d.id, (count.get(d.id) || 0) + 1);
-    for (const d of docs) if (count.get(d.id) > 1) d.id += `-${d.docId.replace(/-/g, "").toLowerCase()}`;
+    for (const d of docs) if (count.get(d.id) > 1) d.id += `-b${d.docId.replace(/-/g, "").toLowerCase()}`;
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return { state: "ok", docs };
   }

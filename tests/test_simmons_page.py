@@ -88,7 +88,7 @@ def fetched(tab, doc_id):
 
 def key(kind, date, last4, sort):
     """sort: the title without month names, numbers or case."""
-    return f"{kind}-x{last4}-{date}-{hashlib.sha256(sort.encode()).hexdigest()[:16]}"
+    return f"{kind}-x{last4}-{date}-t{hashlib.sha256(sort.encode()).hexdigest()[:16]}"
 
 
 GOOD = page_html(rows(DOCS))
@@ -297,7 +297,7 @@ def test_two_documents_alike_in_all_but_their_bank_id_keep_the_banks_ids(tab):
     assert key("notice", "2031-08-20", "0042", "prime rate notice") in {d["id"] for d in got["docs"]}
     one_word = lambda u: u.replace("-", "")  # noqa: E731
     assert sorted(d["id"] for d in got["docs"] if d["id"].startswith(alike)) == sorted(
-        [f"{alike}-{one_word(D1)}", f"{alike}-{one_word(twin)}"])
+        [f"{alike}-b{one_word(D1)}", f"{alike}-b{one_word(twin)}"])
 
 
 def test_a_title_that_looks_like_a_repeat_is_its_own_document(tab):
@@ -317,7 +317,7 @@ def test_one_accounts_statements_share_a_series_and_tax_forms_read_as_tax(tab):
     """cadence.js takes the date out of an id to group one account's
     statements, and looks for "tax" in it."""
     months = [doc(D1, "statement", "Loan Periodic Statement October 2031", "2031-10-13"),
-              doc(D2, "statement", "Loan Periodic Statement Sept 2031", "2031-09-11"),
+              doc(D2, "statement", "Loan Periodic Statement Sept. 2031", "2031-09-11"),
               doc(D3, "tax", "Annual Summary", "2031-01-24")]
     load(tab, "/documents", page_html(rows(months)), answer={"documents": months})
     ids = sorted(d["id"] for d in read(tab)["docs"])
@@ -333,3 +333,11 @@ def test_a_retitled_document_on_the_same_day_is_a_new_one(tab):
     load(tab, "/documents", page_html(rows(retitled)), answer={"documents": retitled})
     after = {d["id"] for d in read(tab)["docs"]}
     assert len(after - before) == 1
+
+
+def test_forms_for_different_years_on_one_day_stay_apart(tab):
+    forms = [doc(D1, "tax", "2029 Tax Reporting January 2031", "2031-01-24"),
+             doc(D2, "tax", "2030 Tax Reporting January 2031", "2031-01-24")]
+    load(tab, "/documents", page_html(rows(forms)), answer={"documents": forms})
+    ids = [d["id"] for d in read(tab)["docs"]]
+    assert len(set(ids)) == 2 and not any("-b" in i for i in ids)
