@@ -65,8 +65,10 @@
   const WAIT_MS = 12000;
   // While Coinbase's own spinner shows, its months are still coming: a busy
   // sync, many sites loading at once, can take it well past the quick wait.
+  // The cap leaves most of the engine's two minutes a page call
+  // (PAGE_WAIT_MS) for Load more and the tax lists after it.
   const SPINNER = "[data-testid='spinner']";
-  const LOADING_MS = 60000;
+  const LOADING_MS = 45000;
   // As many presses as PaperPull allows, so a list that never ends stops.
   const MAX_LOAD_MORE = 60;
   const GROW_WAIT_MS = 10000;
@@ -438,7 +440,7 @@
           return { state: "stopped", why: "Coinbase's Statements page showed no months.", docs: [] };
         }
         if (Date.now() - start >= LOADING_MS) {
-          return { state: "stopped", why: "Coinbase's Statements page was still loading after a minute.", docs: [] };
+          return { state: "stopped", why: "Coinbase's Statements page was still loading after 45 seconds.", docs: [] };
         }
       }
       await sleep(300);

@@ -6,7 +6,7 @@ What changed for people using Statement Sweep, newest first. The version is
 ## Unreleased
 
 - Coinbase waits for its Statements page while the page is still loading,
-  up to a minute, instead of stopping after 12 seconds with "showed no
+  up to 45 seconds, instead of stopping after 12 seconds with "showed no
   months". A sync with many sites at once had made it miss new statements.
 - Robinhood Crypto account statements are saved. They open from a second
   Robinhood storage address, which Statement Sweep did not trust, so each

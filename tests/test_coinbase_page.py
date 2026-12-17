@@ -557,15 +557,23 @@ ROWS = "".join(f"<div class='row'>{r}{BUTTONS}</div>" for r in GOOD)
 
 
 def start_reading(tab):
-    tab.evaluate("window.__skew = 0; const real = Date.now; Date.now = () => real() + window.__skew;"
-                 "window.__got = null; void __sweep.readList().then((r) => { window.__got = r; })")
+    # Each look at the clock is counted, so a step waits for the read to have
+    # looked again rather than for a set time.
+    tab.evaluate("window.__skew = 0; window.__looks = 0; const real = Date.now;"
+                 "Date.now = () => { window.__looks++; return real() + window.__skew; };"
+                 "window.__got = null; window.__read = __sweep.readList().then((r) => (window.__got = r)); 0")
 
 
 def after(tab, ms):
-    """Moves the page's clock `ms` on and gives the read a moment to look."""
-    tab.evaluate(f"window.__skew += {ms}")
-    tab.wait_for_timeout(700)
+    """Moves the page's clock `ms` on, waits until the read has looked at it
+    twice, and gives its answer, or None while it is still waiting."""
+    looks = tab.evaluate(f"window.__skew += {ms}; window.__looks")
+    tab.wait_for_function(f"window.__got !== null || window.__looks >= {looks + 2}")
     return tab.evaluate("window.__got")
+
+
+def answer(tab):
+    return tab.evaluate("window.__read")
 
 
 def test_months_that_come_while_the_spinner_shows_are_read(tab):
@@ -574,20 +582,22 @@ def test_months_that_come_while_the_spinner_shows_are_read(tab):
     assert after(tab, 30000) is None
     tab.evaluate("(rows) => { document.getElementById('s').remove();"
                  " document.querySelector('main').insertAdjacentHTML('afterbegin', rows) }", ROWS)
-    got = after(tab, 0)
-    assert got and got["state"] == "ok" and [d["id"] for d in got["docs"]] == ["2026-09", "2026-08"]
+    got = answer(tab)
+    assert got["state"] == "ok" and [d["id"] for d in got["docs"]] == ["2026-09", "2026-08"]
 
 
 def test_a_spinner_that_never_ends_stops_at_its_cap(tab):
     load(tab, f"<main>{SPINNER}</main>")
     start_reading(tab)
-    assert after(tab, 50000) is None
-    assert after(tab, 11000) == {"state": "stopped", "docs": [],
-                                 "why": "Coinbase's Statements page was still loading after a minute."}
+    assert after(tab, 40000) is None
+    after(tab, 6000)
+    assert answer(tab) == {"state": "stopped", "docs": [],
+                           "why": "Coinbase's Statements page was still loading after 45 seconds."}
 
 
 def test_with_no_spinner_an_empty_page_still_stops_at_the_quick_wait(tab):
     load(tab, "<main></main>")
     start_reading(tab)
-    assert after(tab, 13000) == {"state": "stopped", "docs": [],
-                                 "why": "Coinbase's Statements page showed no months."}
+    after(tab, 13000)
+    assert answer(tab) == {"state": "stopped", "docs": [],
+                           "why": "Coinbase's Statements page showed no months."}
