@@ -35,10 +35,10 @@
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text ? text : null;
   }
 
-  // The first 32 hex digits of a text's SHA-256.
+  // The first 16 hex digits of a text's SHA-256.
   async function digest(text) {
     const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-    return Array.from(bytes.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+    return Array.from(bytes.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
   }
 
   // Every element, through every open shadow root.
@@ -226,20 +226,31 @@
     const named = accountNames(drawn.rows, read.entries);
     if (named.why) return stop(named.why);
     // Simmons gives each document a new id every session, so a document is
-    // known by what lasts: a digest of its kind, date, account's last four
-    // and title (a digest, so no title reaches a log). Two documents alike
-    // in all of these cannot be told apart from one session to the next, so
-    // each keeps the bank's id of this session: they may be saved again,
-    // but neither is ever taken for the other and skipped.
-    const docs = [];
-    for (const { id: docId, date, title, kind, account } of read.entries) {
+    // known by what lasts: its kind, account's last four and date, as
+    // "statement-x0042-2026-07-10". That keeps one account's statements one
+    // series for cadence.js, which takes the date out of the id, and the
+    // kind "tax" where isTaxDocument looks. Documents that share all three
+    // add a digest of their title (a digest, so no title reaches a log).
+    // Documents alike in their title too cannot be told apart from one
+    // session to the next, so each keeps the bank's id of this session: they
+    // may be saved again, but neither is ever taken for the other and skipped.
+    const docs = read.entries.map(({ id: docId, date, title, kind, account }) => {
       const name = named.names.get(account);
-      const lasting = await digest(JSON.stringify([kind, date, named.tails.get(account), title]));
-      docs.push({ id: `k1-${lasting}`, docId, date, title: name ? `${title} ${name}` : title, method: "fetch" });
+      return { id: `${kind}-x${named.tails.get(account)}-${date}`, docId, date, kind, bankTitle: title,
+        title: name ? `${title} ${name}` : title, method: "fetch" };
+    });
+    const count = (key) => {
+      const n = new Map();
+      for (const d of docs) n.set(key(d), (n.get(key(d)) || 0) + 1);
+      return n;
+    };
+    const sameDay = count((d) => d.id);
+    for (const d of docs) if (sameDay.get(d.id) > 1) d.id += `-${await digest(d.bankTitle)}`;
+    const alike = count((d) => d.id);
+    for (const d of docs) {
+      if (alike.get(d.id) > 1) d.id += `-${d.docId}`;
+      delete d.bankTitle;
     }
-    const count = new Map();
-    for (const d of docs) count.set(d.id, (count.get(d.id) || 0) + 1);
-    for (const d of docs) if (count.get(d.id) > 1) d.id += `-${d.docId}`;
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return { state: "ok", docs };
   }

@@ -86,9 +86,9 @@ def fetched(tab, doc_id):
     return tab.evaluate("(docId) => __sweep.fetchPdf({id: 'any', docId})", doc_id)
 
 
-def key(kind, date, last4, title):
-    lasting = json.dumps([kind, date, last4, title], separators=(",", ":"), ensure_ascii=False)
-    return "k1-" + hashlib.sha256(lasting.encode()).hexdigest()[:32]
+def key(kind, date, last4, title=None):
+    base = f"{kind}-x{last4}-{date}"
+    return base if title is None else f"{base}-{hashlib.sha256(title.encode()).hexdigest()[:16]}"
 
 
 GOOD = page_html(rows(DOCS))
@@ -97,12 +97,12 @@ GOOD = page_html(rows(DOCS))
 def test_the_list_is_read_newest_first_with_the_banks_own_dates(tab):
     load(tab, "/documents", GOOD)
     assert read(tab) == {"state": "ok", "docs": [
-        {"id": key("statement", "2031-10-13", "0042", "Loan Periodic Statement October 2031"), "docId": D1,
-         "date": "2031-10-13", "title": "Loan Periodic Statement October 2031", "method": "fetch"},
-        {"id": key("notice", "2031-08-20", "0042", "Prime Rate Notice August 2031"), "docId": D2,
-         "date": "2031-08-20", "title": "Prime Rate Notice August 2031", "method": "fetch"},
-        {"id": key("tax", "2031-01-24", "0042", "2030 Tax Reporting January 2031"), "docId": D3,
-         "date": "2031-01-24", "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
+        {"id": key("statement", "2031-10-13", "0042"), "docId": D1, "date": "2031-10-13", "kind": "statement",
+         "title": "Loan Periodic Statement October 2031", "method": "fetch"},
+        {"id": key("notice", "2031-08-20", "0042"), "docId": D2, "date": "2031-08-20", "kind": "notice",
+         "title": "Prime Rate Notice August 2031", "method": "fetch"},
+        {"id": key("tax", "2031-01-24", "0042"), "docId": D3, "date": "2031-01-24", "kind": "tax",
+         "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
 
 
 @pytest.mark.parametrize("path", ["/login", "/logout/now", "/signin"])
@@ -294,6 +294,7 @@ def test_two_documents_alike_in_all_but_their_bank_id_keep_the_banks_ids(tab):
     got = read(tab)
     alike = key("statement", "2031-10-13", "0042", "Loan Periodic Statement October 2031")
     assert got["state"] == "ok"
+    assert key("notice", "2031-08-20", "0042") in {d["id"] for d in got["docs"]}
     assert sorted(d["id"] for d in got["docs"] if d["id"].startswith(alike)) == sorted([f"{alike}-{D1}", f"{alike}-{twin}"])
 
 
@@ -308,3 +309,14 @@ def test_a_title_that_looks_like_a_repeat_is_its_own_document(tab):
 def test_no_title_is_in_an_id(tab):
     load(tab, "/documents", GOOD)
     assert all("Statement" not in d["id"] and "Notice" not in d["id"] for d in read(tab)["docs"])
+
+
+def test_one_accounts_statements_share_a_series_and_tax_forms_read_as_tax(tab):
+    """cadence.js takes the date out of an id to group one account's
+    statements, and looks for "tax" in it."""
+    months = [doc(D1, "statement", "Loan Periodic Statement October 2031", "2031-10-13"),
+              doc(D2, "statement", "Loan Periodic Statement September 2031", "2031-09-11"),
+              doc(D3, "tax", "Annual Summary", "2031-01-24")]
+    load(tab, "/documents", page_html(rows(months)), answer={"documents": months})
+    ids = sorted(d["id"] for d in read(tab)["docs"])
+    assert ids == ["statement-x0042-2031-09-11", "statement-x0042-2031-10-13", "tax-x0042-2031-01-24"]
