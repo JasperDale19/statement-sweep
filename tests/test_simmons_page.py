@@ -101,7 +101,7 @@ def test_the_list_is_read_newest_first_with_the_banks_own_dates(tab):
          "title": "Loan Periodic Statement October 2031", "method": "fetch"},
         {"id": key("notice", "2031-08-20", "0042", "prime rate notice"), "docId": D2, "date": "2031-08-20", "kind": "notice",
          "title": "Prime Rate Notice August 2031", "method": "fetch"},
-        {"id": key("tax", "2031-01-24", "0042", "tax reporting"), "docId": D3, "date": "2031-01-24", "kind": "tax",
+        {"id": key("tax", "2031-01-24", "0042", "2030 tax reporting 2031"), "docId": D3, "date": "2031-01-24", "kind": "tax",
          "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
 
 
@@ -341,3 +341,14 @@ def test_forms_for_different_years_on_one_day_stay_apart(tab):
     load(tab, "/documents", page_html(rows(forms)), answer={"documents": forms})
     ids = [d["id"] for d in read(tab)["docs"]]
     assert len(set(ids)) == 2 and not any("-b" in i for i in ids)
+
+
+def test_a_tax_form_for_another_year_listed_alone_later_is_a_new_one(tab):
+    """Simmons may list last year's form, then this year's in its place
+    on the same date: the second must not be taken for the first."""
+    first = [doc(D1, "tax", "2030 Tax Reporting", "2031-12-31")]
+    load(tab, "/documents", page_html(rows(first)), answer={"documents": first})
+    before = read(tab)["docs"][0]["id"]
+    later = [doc(D2, "tax", "2031 Tax Reporting", "2031-12-31")]
+    load(tab, "/documents", page_html(rows(later)), answer={"documents": later})
+    assert read(tab)["docs"][0]["id"] != before

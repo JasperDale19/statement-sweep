@@ -37,10 +37,12 @@
 
   // A title as the kind of document it names: in lower case, without
   // punctuation, month names, or the year of its own date or the one
-  // before, so "Loan Periodic Statement July 2026" reads as every month's
-  // while "2024 Tax Reporting" and "2025 Tax Reporting" stay apart.
+  // before, so "Loan Periodic Statement July 2026" reads as every month's.
+  // A tax form keeps every year: the year is what tells one form from
+  // another, and tax forms keep a season of their own, not a series.
   const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b/g;
-  function titleKind(title, date) {
+  function titleKind(title, date, kind) {
+    if (kind === "tax") return tidy(String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(MONTHS, " "));
     const year = Number(date.slice(0, 4));
     const own = new RegExp(`\\b(${year}|${year - 1})\\b`, "g");
     return tidy(String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(MONTHS, " ").replace(own, " "));
@@ -250,7 +252,7 @@
     const docs = [];
     for (const { id: docId, date, title, kind, account } of read.entries) {
       const name = named.names.get(account);
-      const sort = await digest(titleKind(title, date));
+      const sort = await digest(titleKind(title, date, kind));
       docs.push({ id: `${kind}-x${named.tails.get(account)}-${date}-t${sort}`, docId, date, kind,
         title: name ? `${title} ${name}` : title, method: "fetch" });
     }
