@@ -547,3 +547,47 @@ def test_the_card_statement_host_is_the_one_file_host():
     meta = json.loads((ROOT / "providers" / "coinbase.meta.json").read_text())
     assert meta["fileHosts"] == ["statements.cardless.com"]
     assert meta.get("enabled", True) is True
+
+
+# Coinbase draws its spinner first and the months after, which under a busy
+# sync can take longer than the quick wait. The page's clock is moved on by
+# hand, so a minute passes in a moment.
+SPINNER = "<div id=s data-testid='spinner'>Loading</div>"
+ROWS = "".join(f"<div class='row'>{r}{BUTTONS}</div>" for r in GOOD)
+
+
+def start_reading(tab):
+    tab.evaluate("window.__skew = 0; const real = Date.now; Date.now = () => real() + window.__skew;"
+                 "window.__got = null; void __sweep.readList().then((r) => { window.__got = r; })")
+
+
+def after(tab, ms):
+    """Moves the page's clock `ms` on and gives the read a moment to look."""
+    tab.evaluate(f"window.__skew += {ms}")
+    tab.wait_for_timeout(700)
+    return tab.evaluate("window.__got")
+
+
+def test_months_that_come_while_the_spinner_shows_are_read(tab):
+    load(tab, f"<main>{SPINNER}</main>")
+    start_reading(tab)
+    assert after(tab, 30000) is None
+    tab.evaluate("(rows) => { document.getElementById('s').remove();"
+                 " document.querySelector('main').insertAdjacentHTML('afterbegin', rows) }", ROWS)
+    got = after(tab, 0)
+    assert got and got["state"] == "ok" and [d["id"] for d in got["docs"]] == ["2026-09", "2026-08"]
+
+
+def test_a_spinner_that_never_ends_stops_at_its_cap(tab):
+    load(tab, f"<main>{SPINNER}</main>")
+    start_reading(tab)
+    assert after(tab, 50000) is None
+    assert after(tab, 11000) == {"state": "stopped", "docs": [],
+                                 "why": "Coinbase's Statements page was still loading after a minute."}
+
+
+def test_with_no_spinner_an_empty_page_still_stops_at_the_quick_wait(tab):
+    load(tab, "<main></main>")
+    start_reading(tab)
+    assert after(tab, 13000) == {"state": "stopped", "docs": [],
+                                 "why": "Coinbase's Statements page showed no months."}

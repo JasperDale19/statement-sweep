@@ -63,6 +63,10 @@
   const ID = /^(\d{4})-(\d{2})$/;
   const TAX_ID = /^tax-(form|report):([A-Za-z0-9_-]{1,80})$/;
   const WAIT_MS = 12000;
+  // While Coinbase's own spinner shows, its months are still coming: a busy
+  // sync, many sites loading at once, can take it well past the quick wait.
+  const SPINNER = "[data-testid='spinner']";
+  const LOADING_MS = 60000;
   // As many presses as PaperPull allows, so a list that never ends stops.
   const MAX_LOAD_MORE = 60;
   const GROW_WAIT_MS = 10000;
@@ -405,7 +409,8 @@
     // A read for a tab of yours, or the sweep's first look at a tab it kept
     // from an earlier run, ends any card walk that run left behind.
     if (!mayWalk) dropCardWalk();
-    const until = Date.now() + WAIT_MS;
+    const start = Date.now();
+    const until = start + WAIT_MS;
     for (;;) {
       if (signedOut()) return { state: "signed_out" };
       const check = asking();
@@ -429,7 +434,12 @@
       if (!onStatements()) return { state: "no_list" };
       if (buttons().some((b) => monthEnd(labelOf(b) || ""))) break;
       if (Date.now() >= until) {
-        return { state: "stopped", why: "Coinbase's Statements page showed no months.", docs: [] };
+        if (!shown(document.querySelector(SPINNER))) {
+          return { state: "stopped", why: "Coinbase's Statements page showed no months.", docs: [] };
+        }
+        if (Date.now() - start >= LOADING_MS) {
+          return { state: "stopped", why: "Coinbase's Statements page was still loading after a minute.", docs: [] };
+        }
       }
       await sleep(300);
     }
