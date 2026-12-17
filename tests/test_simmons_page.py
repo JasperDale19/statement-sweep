@@ -86,9 +86,9 @@ def fetched(tab, doc_id):
     return tab.evaluate("(docId) => __sweep.fetchPdf({id: 'any', docId})", doc_id)
 
 
-def key(kind, date, last4, title=None):
-    base = f"{kind}-x{last4}-{date}"
-    return base if title is None else f"{base}-{hashlib.sha256(title.encode()).hexdigest()[:16]}"
+def key(kind, date, last4, sort):
+    """sort: the title without month names, numbers or case."""
+    return f"{kind}-x{last4}-{date}-{hashlib.sha256(sort.encode()).hexdigest()[:16]}"
 
 
 GOOD = page_html(rows(DOCS))
@@ -97,11 +97,11 @@ GOOD = page_html(rows(DOCS))
 def test_the_list_is_read_newest_first_with_the_banks_own_dates(tab):
     load(tab, "/documents", GOOD)
     assert read(tab) == {"state": "ok", "docs": [
-        {"id": key("statement", "2031-10-13", "0042"), "docId": D1, "date": "2031-10-13", "kind": "statement",
+        {"id": key("statement", "2031-10-13", "0042", "loan periodic statement"), "docId": D1, "date": "2031-10-13", "kind": "statement",
          "title": "Loan Periodic Statement October 2031", "method": "fetch"},
-        {"id": key("notice", "2031-08-20", "0042"), "docId": D2, "date": "2031-08-20", "kind": "notice",
+        {"id": key("notice", "2031-08-20", "0042", "prime rate notice"), "docId": D2, "date": "2031-08-20", "kind": "notice",
          "title": "Prime Rate Notice August 2031", "method": "fetch"},
-        {"id": key("tax", "2031-01-24", "0042"), "docId": D3, "date": "2031-01-24", "kind": "tax",
+        {"id": key("tax", "2031-01-24", "0042", "tax reporting"), "docId": D3, "date": "2031-01-24", "kind": "tax",
          "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
 
 
@@ -292,10 +292,12 @@ def test_two_documents_alike_in_all_but_their_bank_id_keep_the_banks_ids(tab):
     twice = DOCS + [dict(DOCS[1], documentId=twin)]
     load(tab, "/documents", page_html(rows(twice)), answer={"documents": twice})
     got = read(tab)
-    alike = key("statement", "2031-10-13", "0042", "Loan Periodic Statement October 2031")
+    alike = key("statement", "2031-10-13", "0042", "loan periodic statement")
     assert got["state"] == "ok"
-    assert key("notice", "2031-08-20", "0042") in {d["id"] for d in got["docs"]}
-    assert sorted(d["id"] for d in got["docs"] if d["id"].startswith(alike)) == sorted([f"{alike}-{D1}", f"{alike}-{twin}"])
+    assert key("notice", "2031-08-20", "0042", "prime rate notice") in {d["id"] for d in got["docs"]}
+    one_word = lambda u: u.replace("-", "")  # noqa: E731
+    assert sorted(d["id"] for d in got["docs"] if d["id"].startswith(alike)) == sorted(
+        [f"{alike}-{one_word(D1)}", f"{alike}-{one_word(twin)}"])
 
 
 def test_a_title_that_looks_like_a_repeat_is_its_own_document(tab):
@@ -315,8 +317,19 @@ def test_one_accounts_statements_share_a_series_and_tax_forms_read_as_tax(tab):
     """cadence.js takes the date out of an id to group one account's
     statements, and looks for "tax" in it."""
     months = [doc(D1, "statement", "Loan Periodic Statement October 2031", "2031-10-13"),
-              doc(D2, "statement", "Loan Periodic Statement September 2031", "2031-09-11"),
+              doc(D2, "statement", "Loan Periodic Statement Sept 2031", "2031-09-11"),
               doc(D3, "tax", "Annual Summary", "2031-01-24")]
     load(tab, "/documents", page_html(rows(months)), answer={"documents": months})
     ids = sorted(d["id"] for d in read(tab)["docs"])
-    assert ids == ["statement-x0042-2031-09-11", "statement-x0042-2031-10-13", "tax-x0042-2031-01-24"]
+    assert ids == sorted([key("statement", "2031-09-11", "0042", "loan periodic statement"),
+                          key("statement", "2031-10-13", "0042", "loan periodic statement"),
+                          key("tax", "2031-01-24", "0042", "annual summary")])
+
+
+def test_a_retitled_document_on_the_same_day_is_a_new_one(tab):
+    load(tab, "/documents", GOOD)
+    before = {d["id"] for d in read(tab)["docs"]}
+    retitled = [dict(DOCS[1], documentTitle="Corrected Loan Statement October 2031")] + [DOCS[0], DOCS[2]]
+    load(tab, "/documents", page_html(rows(retitled)), answer={"documents": retitled})
+    after = {d["id"] for d in read(tab)["docs"]}
+    assert len(after - before) == 1
