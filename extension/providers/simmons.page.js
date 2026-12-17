@@ -156,10 +156,14 @@
     const ids = [...new Set(entries.map((e) => e.account))];
     const labels = [...new Set(rows.map((r) => r.account))];
     if (ids.length !== labels.length) return { why: "The rows name another number of accounts than the answer." };
-    if (ids.length <= 1) return { names: new Map(ids.map((id) => [id, ""])) };
+    if (ids.length <= 1) {
+      const tail = rows.length ? rows[0].last4 : "";
+      return { names: new Map(ids.map((id) => [id, ""])), tails: new Map(ids.map((id) => [id, tail])) };
+    }
     const byLabel = new Map(labels.map((l) => [shapeOf(rows.filter((r) => r.account === l).map((r) => key(r.title, r.type))), l]));
     if (byLabel.size !== labels.length) return { why: "Two accounts on the page hold the same documents, so they cannot be told apart." };
     const names = new Map();
+    const byTail = new Map();
     const tails = new Set();
     const used = new Set();
     for (const id of ids) {
@@ -170,8 +174,9 @@
       if (tails.has(last4)) return { why: "Two accounts end in the same four digits." };
       tails.add(last4);
       names.set(id, `(x${last4})`);
+      byTail.set(id, last4);
     }
-    return { names };
+    return { names, tails: byTail };
   }
 
   async function readList() {
@@ -214,16 +219,24 @@
     if (wrong) return stop(wrong);
     const named = accountNames(drawn.rows, read.entries);
     if (named.why) return stop(named.why);
-    const docs = read.entries.map(({ id, date, title, account }) => {
+    // Simmons gives each document a new id every session, so a document is
+    // known by what lasts: its kind, date, account's last four and title. The
+    // bank's id of this session is only what this sweep asks for.
+    const seen = new Map();
+    const docs = read.entries.map(({ id: docId, date, title, kind, account }) => {
       const name = named.names.get(account);
-      return { id, date, title: name ? `${title} ${name}` : title, method: "fetch" };
+      let id = `${kind}:${date}:x${named.tails.get(account)}:${title}`;
+      const n = (seen.get(id) || 0) + 1;
+      seen.set(id, n);
+      if (n > 1) id += `:${n}`;
+      return { id, docId, date, title: name ? `${title} ${name}` : title, method: "fetch" };
     });
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return { state: "ok", docs };
   }
 
   async function fetchPdf(doc) {
-    const id = doc && doc.id;
+    const id = doc && doc.docId;
     if (typeof id !== "string" || !UUID_RE.test(id)) return { ok: false, why: "not a document id" };
     const calls = listCalls();
     if (calls.length !== 1) return { ok: false, why: "The page's own list call was not found." };

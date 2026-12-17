@@ -82,7 +82,11 @@ def read(tab):
 
 
 def fetched(tab, doc_id):
-    return tab.evaluate("(id) => __sweep.fetchPdf({id})", doc_id)
+    return tab.evaluate("(docId) => __sweep.fetchPdf({id: 'any', docId})", doc_id)
+
+
+def key(kind, date, last4, title):
+    return f"{kind}:{date}:x{last4}:{title}"
 
 
 GOOD = page_html(rows(DOCS))
@@ -91,9 +95,12 @@ GOOD = page_html(rows(DOCS))
 def test_the_list_is_read_newest_first_with_the_banks_own_dates(tab):
     load(tab, "/documents", GOOD)
     assert read(tab) == {"state": "ok", "docs": [
-        {"id": D1, "date": "2031-10-13", "title": "Loan Periodic Statement October 2031", "method": "fetch"},
-        {"id": D2, "date": "2031-08-20", "title": "Prime Rate Notice August 2031", "method": "fetch"},
-        {"id": D3, "date": "2031-01-24", "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
+        {"id": key("statement", "2031-10-13", "0042", "Loan Periodic Statement October 2031"), "docId": D1,
+         "date": "2031-10-13", "title": "Loan Periodic Statement October 2031", "method": "fetch"},
+        {"id": key("notice", "2031-08-20", "0042", "Prime Rate Notice August 2031"), "docId": D2,
+         "date": "2031-08-20", "title": "Prime Rate Notice August 2031", "method": "fetch"},
+        {"id": key("tax", "2031-01-24", "0042", "2030 Tax Reporting January 2031"), "docId": D3,
+         "date": "2031-01-24", "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
 
 
 @pytest.mark.parametrize("path", ["/login", "/logout/now", "/signin"])
@@ -177,14 +184,14 @@ def test_every_account_on_the_list_is_read_at_once(tab):
     load(tab, "/documents", page_html(BOTH_ROWS), answer={"documents": BOTH})
     got = read(tab)
     assert got["state"] == "ok" and "more" not in got
-    assert {(d["id"], d["title"]) for d in got["docs"]} == {
+    assert {(d["docId"], d["title"]) for d in got["docs"]} == {
         (D1, "Loan Periodic Statement October 2031 (x0042)"), (D2, "Prime Rate Notice August 2031 (x0042)"),
         (D3, "2030 Tax Reporting January 2031 (x0042)"), (D4, "Loan Periodic Statement October 2031 (x1234)"),
         (D5, "Checking Statement September 2031 (x1234)")}
     assert len({d["id"] for d in got["docs"]}) == 5
 
 
-def test_the_ids_of_one_account_stay_the_banks_own_with_a_second_account(tab):
+def test_the_ids_of_one_account_stay_the_same_with_a_second_account(tab):
     load(tab, "/documents", GOOD)
     alone = {d["id"]: d["date"] for d in read(tab)["docs"]}
     load(tab, "/documents", page_html(BOTH_ROWS), answer={"documents": BOTH})
@@ -262,3 +269,22 @@ def test_a_refused_pdf_says_signed_out(tab):
 def test_a_bad_id_is_refused_before_any_request(tab):
     load(tab, "/documents", GOOD)
     assert fetched(tab, "../../etc")["ok"] is False
+
+
+def test_ids_stay_the_same_when_the_bank_hands_out_new_document_ids(tab):
+    """Simmons gives every document a new id each session. The sweep must
+    know a statement it saved before, so its id comes from what lasts."""
+    load(tab, "/documents", GOOD)
+    first = {d["id"] for d in read(tab)["docs"]}
+    renamed = [dict(d, documentId="3" + d["documentId"][1:]) for d in DOCS]
+    load(tab, "/documents", GOOD, answer={"documents": renamed})
+    again = read(tab)["docs"]
+    assert {d["id"] for d in again} == first
+    assert {d["docId"] for d in again} == {d["documentId"] for d in renamed}
+
+
+def test_two_documents_alike_in_all_but_their_bank_id_both_kept(tab):
+    twice = DOCS + [dict(DOCS[1], documentId=D1[:-1] + "9")]
+    load(tab, "/documents", page_html(rows(twice)), answer={"documents": twice})
+    got = read(tab)
+    assert got["state"] == "ok" and len({d["id"] for d in got["docs"]}) == 4
