@@ -178,7 +178,9 @@
       if (found.why) return { why: found.why };
       if (found.none) return {};
       if (presses >= MAX_LOAD_MORE) return { why: `Coinbase's list ran past ${MAX_LOAD_MORE} presses of Load more.` };
-      if (Date.now() + GROW_WAIT_MS > deadline) {
+      // A press is given its growth wait and the look for the next button
+      // after it, so Load more is done by the deadline.
+      if (Date.now() + GROW_WAIT_MS + LOOK_AGAIN_MS > deadline) {
         return { why: "Coinbase's list was slow to load whole, so this reads only the months shown." };
       }
       const before = buttons().length;
