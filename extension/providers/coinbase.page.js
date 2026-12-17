@@ -69,6 +69,9 @@
   // (PAGE_WAIT_MS) for Load more and the tax lists after it.
   const SPINNER = "[data-testid='spinner']";
   const LOADING_MS = 45000;
+  // The whole read, spinner and Load more both, ends by here, leaving the
+  // rest of PAGE_WAIT_MS for the tax lists and the answer's way back.
+  const READ_MS = 90000;
   // As many presses as PaperPull allows, so a list that never ends stops.
   const MAX_LOAD_MORE = 60;
   const GROW_WAIT_MS = 10000;
@@ -168,13 +171,16 @@
   }
 
   // Presses Load more until the list is whole. The rows only ever grow.
-  async function loadAll() {
+  async function loadAll(deadline) {
     for (let presses = 0; ; presses++) {
       if (signedOut()) return { signedOut: true };
       const found = await loadMoreButton();
       if (found.why) return { why: found.why };
       if (found.none) return {};
       if (presses >= MAX_LOAD_MORE) return { why: `Coinbase's list ran past ${MAX_LOAD_MORE} presses of Load more.` };
+      if (Date.now() + GROW_WAIT_MS > deadline) {
+        return { why: "Coinbase's list was slow to load whole, so this reads only the months shown." };
+      }
       const before = buttons().length;
       found.button.click();
       if (!(await waitFor(() => buttons().length > before, GROW_WAIT_MS))) {
@@ -447,7 +453,7 @@
     }
     let loading = null;
     if (mayWalk) {
-      const loaded = await loadAll();
+      const loaded = await loadAll(start + READ_MS);
       if (loaded.signedOut) return { state: "signed_out" };
       loading = loaded.why || null;
     }
