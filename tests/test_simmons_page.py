@@ -1,6 +1,7 @@
 """The Simmons Bank page logic, in a real Chromium, on stand-in pages.
 Every value is invented, in the shape of PaperPull's fixtures."""
 import base64
+import hashlib
 import json
 from pathlib import Path
 import pytest
@@ -86,7 +87,8 @@ def fetched(tab, doc_id):
 
 
 def key(kind, date, last4, title):
-    return f"{kind}:{date}:x{last4}:{title}"
+    lasting = json.dumps([kind, date, last4, title], separators=(",", ":"), ensure_ascii=False)
+    return "k1-" + hashlib.sha256(lasting.encode()).hexdigest()[:32]
 
 
 GOOD = page_html(rows(DOCS))
@@ -283,8 +285,26 @@ def test_ids_stay_the_same_when_the_bank_hands_out_new_document_ids(tab):
     assert {d["docId"] for d in again} == {d["documentId"] for d in renamed}
 
 
-def test_two_documents_alike_in_all_but_their_bank_id_both_kept(tab):
-    twice = DOCS + [dict(DOCS[1], documentId=D1[:-1] + "9")]
+def test_two_documents_alike_in_all_but_their_bank_id_keep_the_banks_ids(tab):
+    """Alike in all that lasts, neither may be taken for the other: each
+    keeps its bank id, so a reordered list can never skip one unsaved."""
+    twin = D1[:-1] + "9"
+    twice = DOCS + [dict(DOCS[1], documentId=twin)]
     load(tab, "/documents", page_html(rows(twice)), answer={"documents": twice})
     got = read(tab)
-    assert got["state"] == "ok" and len({d["id"] for d in got["docs"]}) == 4
+    alike = key("statement", "2031-10-13", "0042", "Loan Periodic Statement October 2031")
+    assert got["state"] == "ok"
+    assert sorted(d["id"] for d in got["docs"] if d["id"].startswith(alike)) == sorted([f"{alike}-{D1}", f"{alike}-{twin}"])
+
+
+def test_a_title_that_looks_like_a_repeat_is_its_own_document(tab):
+    titles = ["Rate Update", "Rate Update", "Rate Update:2"]
+    three = [doc(D1[:-1] + str(i + 4), "notice", t, "2031-05-01") for i, t in enumerate(titles)]
+    load(tab, "/documents", page_html(rows(three)), answer={"documents": three})
+    got = read(tab)
+    assert got["state"] == "ok" and len({d["id"] for d in got["docs"]}) == 3
+
+
+def test_no_title_is_in_an_id(tab):
+    load(tab, "/documents", GOOD)
+    assert all("Statement" not in d["id"] and "Notice" not in d["id"] for d in read(tab)["docs"])

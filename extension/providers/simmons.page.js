@@ -35,6 +35,12 @@
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text ? text : null;
   }
 
+  // The first 32 hex digits of a text's SHA-256.
+  async function digest(text) {
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+    return Array.from(bytes.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   // Every element, through every open shadow root.
   function deep(root, out = []) {
     for (const el of root.querySelectorAll("*")) {
@@ -220,17 +226,20 @@
     const named = accountNames(drawn.rows, read.entries);
     if (named.why) return stop(named.why);
     // Simmons gives each document a new id every session, so a document is
-    // known by what lasts: its kind, date, account's last four and title. The
-    // bank's id of this session is only what this sweep asks for.
-    const seen = new Map();
-    const docs = read.entries.map(({ id: docId, date, title, kind, account }) => {
+    // known by what lasts: a digest of its kind, date, account's last four
+    // and title (a digest, so no title reaches a log). Two documents alike
+    // in all of these cannot be told apart from one session to the next, so
+    // each keeps the bank's id of this session: they may be saved again,
+    // but neither is ever taken for the other and skipped.
+    const docs = [];
+    for (const { id: docId, date, title, kind, account } of read.entries) {
       const name = named.names.get(account);
-      let id = `${kind}:${date}:x${named.tails.get(account)}:${title}`;
-      const n = (seen.get(id) || 0) + 1;
-      seen.set(id, n);
-      if (n > 1) id += `:${n}`;
-      return { id, docId, date, title: name ? `${title} ${name}` : title, method: "fetch" };
-    });
+      const lasting = await digest(JSON.stringify([kind, date, named.tails.get(account), title]));
+      docs.push({ id: `k1-${lasting}`, docId, date, title: name ? `${title} ${name}` : title, method: "fetch" });
+    }
+    const count = new Map();
+    for (const d of docs) count.set(d.id, (count.get(d.id) || 0) + 1);
+    for (const d of docs) if (count.get(d.id) > 1) d.id += `-${d.docId}`;
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return { state: "ok", docs };
   }

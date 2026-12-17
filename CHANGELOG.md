@@ -8,7 +8,8 @@ What changed for people using Statement Sweep, newest first. The version is
 - Simmons Bank no longer saves every document again on each sync. Simmons
   gives its documents new ids each time you sign in, so a sync could not
   tell what it had already saved and saved it all again as a copy. Each
-  document is now known by its kind, date, account and title. The first
+  document is now known by its kind, date, account and title (two that
+  are alike in all of these may still be saved again, never skipped). The first
   sync after this update may save the list once more, as it cannot match
   what was recorded under the old ids; after that only new documents are
   saved.
