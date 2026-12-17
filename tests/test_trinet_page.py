@@ -215,3 +215,71 @@ def test_a_download_that_answers_signed_out_says_so(tab):
     load(tab, pdf=dict(status=401, content_type="text/html", body=b""))
     got = tab.evaluate(f"__sweep.fetchPdf({json.dumps(doc(1, '2031-01-31', 'Paycheck'))})")
     assert got["ok"] is False and got["signedOut"] is True
+
+
+def walk_read(tab):
+    return tab.evaluate("__sweep.readList({ walk: true })")
+
+
+def test_signed_out_in_the_sweeps_tab_goes_to_trinets_sign_in(tab):
+    # Signed out, TriNet's Paychecks page is a blank shell with no sign-in and
+    # no redirect; TriNet's front door is where its sign-in starts.
+    load(tab, who_status=401)
+    tab.evaluate("sessionStorage.clear()")
+    assert walk_read(tab) == {"state": "signed_out"}
+    tab.wait_for_url(BASE + "/", timeout=3000)
+
+
+def test_signed_out_in_your_own_tab_is_never_moved(tab):
+    load(tab, who_status=401)
+    tab.evaluate("sessionStorage.clear()")
+    assert read(tab) == {"state": "signed_out"}
+    tab.wait_for_timeout(300)
+    assert tab.url == BASE + PAGE
+
+
+def test_the_sign_in_is_sought_at_most_once_a_minute(tab):
+    load(tab, who_status=401)
+    tab.evaluate("sessionStorage.clear()")
+    walk_read(tab)
+    tab.wait_for_url(BASE + "/", timeout=3000)
+    tab.goto(BASE + PAGE)
+    tab.add_script_tag(content=(ROOT / "providers" / "shared.js").read_text())
+    tab.add_script_tag(content=(ROOT / "providers" / "trinet.page.js").read_text())
+    assert walk_read(tab) == {"state": "signed_out"}
+    tab.wait_for_timeout(300)
+    assert tab.url == BASE + PAGE
+
+
+def test_a_page_already_asking_for_the_password_is_left_alone(tab):
+    load(tab, body="<input type=password>")
+    tab.evaluate("sessionStorage.clear()")
+    assert walk_read(tab) == {"state": "signed_out"}
+    tab.wait_for_timeout(300)
+    assert tab.url == BASE + PAGE
+
+
+def test_a_password_prompt_that_appears_before_the_move_keeps_the_tab(tab):
+    load(tab, who_status=401)
+    tab.evaluate("sessionStorage.clear()")
+    tab.evaluate("__sweep.readList({ walk: true }).then(() => "
+                 "document.body.insertAdjacentHTML('beforeend', '<input type=password>'))")
+    tab.wait_for_timeout(400)
+    assert tab.url == BASE + PAGE
+    # Not moved, so the next signed-out read may still try.
+    assert tab.evaluate("sessionStorage.getItem('statementSweepSignIn')") is None
+
+
+def test_two_reads_at_once_move_the_tab_once(tab):
+    load(tab, who_status=401)
+    tab.evaluate("sessionStorage.clear()")
+    to_root = []
+    seen = lambda r: to_root.append(r.url) if r.url == BASE + "/" else None
+    tab.on("request", seen)
+    try:
+        tab.evaluate("Promise.all([__sweep.readList({ walk: true }), __sweep.readList({ walk: true })])")
+        tab.wait_for_url(BASE + "/", timeout=3000)
+        tab.wait_for_timeout(300)
+    finally:
+        tab.remove_listener("request", seen)
+    assert len(to_root) == 1

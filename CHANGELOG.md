@@ -5,6 +5,10 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- TriNet takes you to its sign-in page when you are signed out. Its Paychecks
+  page stays blank with no way to sign in, so a sync waited there until it
+  gave up. The sweep's own TriNet tab now goes to TriNet's sign-in, and the
+  sync carries on once you are in.
 - Coinbase waits for its Statements page while the page is still loading,
   up to 45 seconds, instead of stopping after 12 seconds with "showed no
   months". A sync with many sites at once had made it miss new statements.
