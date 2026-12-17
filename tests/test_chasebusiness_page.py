@@ -295,3 +295,30 @@ def test_another_account_on_show_is_not_pressed(tab):
 def test_a_bad_id_is_refused(tab):
     load(tab, CENTER, center(check_row(0, "Sep 30, 2026")))
     assert tab.evaluate("__sweep.clickDoc({id: '../x'})")["ok"] is False
+
+
+# Chase names its Ink cards "INK BUSINESS ..." with no word CARD in them.
+INKS = ["INK BUSINESS PREFERRED (...1357)", "INK BUSINESS CASH (...1357)", "Ink Business Unlimited (...1357)",
+        "INK CASH (...1357)", "INK BUSINESS CARD (...1357)"]
+
+
+@pytest.mark.parametrize("label", INKS)
+def test_an_ink_card_on_show_is_read_as_a_business_card(tab, label):
+    load(tab, CENTER, center(card_row(0, "Oct 13, 2026"), menu=entry(label, id_="bottom-7700445566")))
+    assert read(tab) == {"state": "ok", "docs": [
+        {"id": "card|1357|2026-10-13", "date": "2026-10-13", "title": "Business Card", "method": "click"}]}
+
+
+def test_an_ink_card_row_presses_its_saves_document_only(tab):
+    load(tab, CENTER, center(card_row(0, "Oct 13, 2026"), menu=entry(INKS[0], id_="bottom-7700445566")))
+    assert tab.evaluate("__sweep.clickDoc({id: 'card|1357|2026-10-13'})") == {"ok": True}
+    assert tab.evaluate("pressed") == ["accountsTable-STATEMENTS-row0-cell3-requestThisDocumentAnchor-download"]
+
+
+def test_a_walk_reads_an_ink_card_and_does_not_pass_it_over(tab):
+    world = WORLD.replace("'BUSINESS CARD (...8765)'", "'INK BUSINESS CASH (...8765)'")
+    assert "INK BUSINESS CASH" in world
+    load(tab, CENTER, world)
+    ids, notes = walk_everything(tab)
+    assert ids == ["chk|4321|2026-09-30", "chk|4321|2025-12-31", "chk|4321|2025-11-30", "card|8765|2026-10-05"]
+    assert len(notes) == 1 and "1 Chase entry" in notes[0]

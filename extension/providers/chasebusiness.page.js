@@ -22,7 +22,9 @@
   const DATE = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d{1,2},\\s+\\d{4}";
   const ENTRY = /^[A-Za-z0-9 .&'-]+ \(\.\.\.(\d{4})\)(\s*,\s*current selection)?$/i;
   const ENTRY_ACTION = /\bpay\b|\bpayment|transfer|redeem|activat|\block\b|unlock|replace|dispute|\bclose\b|appl(y|ies|ied|ication)\b|request|increase|advance|authorized\s+user|set\s+up|\bchang(e|es|ed|ing)\b|\bupdat(e|es|ed|ing)\b|\bmanage\b|autopay|auto-?pay|zelle|\bwires?\b|deposit|withdraw|\bsend\b|enroll|\bopen\b|\bcancel\b|\bsettings?\b|\bpreferences?\b|\bach\b|collect|quick\s*accept|merchant|approv|\busers?\b|catalog|employee|offers?\b|paperless|sign\s*out|stay\s+signed|continue|show\s+or\s+hide/i;
-  const CLASSES = [[/\b(CHK|CHECKING)\b/i, "Business Checking", "chk"], [/\bCARD\b/i, "Business Card", "card"], [/\bDEBIT\b/i, "Business Debit", "debit"]];
+  // Chase names its Ink cards "INK BUSINESS ..." with no word CARD, so INK
+  // reads as a card too, in the one class, so "INK BUSINESS CARD" is one match.
+  const CLASSES = [[/\b(CHK|CHECKING)\b/i, "Business Checking", "chk"], [/\bCARD\b|\bINK\b/i, "Business Card", "card"], [/\bDEBIT\b/i, "Business Debit", "debit"]];
   const SAVE_MENU = new RegExp(`^(${DATE}) opens menu to save document$`, "i");
   const SAVES_DOC = new RegExp(`^(${DATE}) saves document$`, "i");
   const SAVE_AS_PDF = /^save as pdf(\s*\d{1,2} of \d{1,2} items?)?$/i;
