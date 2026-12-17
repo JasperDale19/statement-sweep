@@ -5,6 +5,10 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Robinhood Crypto account statements are saved. They open from a second
+  Robinhood storage address, which Statement Sweep did not trust, so each
+  was refused (and Chrome left a copy in Downloads) and the site stopped
+  after three.
 - Simmons Bank no longer saves every document again on each sync. Simmons
   gives its documents new ids each time you sign in, so a sync could not
   tell what it had already saved and saved it all again as a copy. Each
