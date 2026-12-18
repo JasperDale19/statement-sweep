@@ -64,13 +64,37 @@
     return bases.length && bases.every(Boolean) ? { bases } : null;
   }
 
-  async function readList() {
+  // Signed out, TriNet's Paychecks page stays a blank shell: no sign-in, no
+  // redirect to one. TriNet's front door starts its sign-in, and after it
+  // TriNet lands on its dashboard, where the list is read the same way. Only
+  // the sweep's own tab is moved, at most once a minute so it never loops.
+  // A page that shows its own sign-in by then is left to it.
+  // Asked again before it moves (two reads at once), it moves once.
+  function goToSignIn() {
+    const recently = () => Date.now() - (Number(sessionStorage.getItem("statementSweepSignIn")) || 0) < 60000;
+    try { if (recently()) return; } catch (e) { return; }
+    setTimeout(() => {
+      if (signedOut()) return;
+      try {
+        if (recently()) return;
+        sessionStorage.setItem("statementSweepSignIn", String(Date.now()));
+      } catch (e) {
+        return;
+      }
+      location.assign(`https://${HOST}/`);
+    }, 100);
+  }
+
+  async function readList({ walk = false } = {}) {
     if (signedOut()) return { state: "signed_out" };
     const text = visibleText();
     if (CHALLENGE.some((m) => text.includes(m))) return { state: "challenge" };
     let who;
     try { who = await whose(); } catch (e) { return { state: "stopped", why: "TriNet did not say who is signed in.", docs: [] }; }
-    if (who && who.signedOut) return { state: "signed_out" };
+    if (who && who.signedOut) {
+      if (walk) goToSignIn();
+      return { state: "signed_out" };
+    }
     if (!who) return { state: "stopped", why: "TriNet's sign-in did not name a company and employee this reads.", docs: [] };
 
     const docs = [];

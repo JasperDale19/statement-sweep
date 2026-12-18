@@ -285,3 +285,16 @@ def test_with_webnavigation_a_tab_another_tab_opened_is_left_alone(tab):
     setup(tab, "{clickDoc: () => { setTimeout(() => { __fire.created({id: 7, openerTabId: 1, pendingUrl: '%sa.pdf'}); "
                "__fire.target({sourceTabId: 4, tabId: 7, url: '%sa.pdf'}); }, 20); return {ok: true}; }}" % (STORE, STORE))
     assert new_tab(tab)["ok"] is False and tab.hits == [] and ["remove", 7] not in log(tab)
+
+
+ROBINHOOD = __import__("json").loads((ROOT / "providers" / "robinhood.meta.json").read_text())
+
+
+@pytest.mark.parametrize("store", ["https://mountain-storage.s3.amazonaws.com/",
+                                   "https://robinhood-rhc-statements.s3.amazonaws.com/"])
+def test_robinhood_statements_open_on_either_of_its_stores(tab, store):
+    """Robinhood's investing statements open on one bucket, its crypto
+    account's on another; a sweep took the second's for a stranger's."""
+    setup(tab, opens(store + "user/invented/statement.pdf?X-Amz-Signature=invented"))
+    got = tab.evaluate("(d) => __capture.newTab(1, %s, d)" % __import__("json").dumps(ROBINHOOD), DOC)
+    assert pdf_of(got) == PDF

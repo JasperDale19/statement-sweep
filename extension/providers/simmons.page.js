@@ -35,6 +35,25 @@
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === text ? text : null;
   }
 
+  // A title as the kind of document it names: in lower case, without
+  // punctuation, month names, or the year of its own date or the one
+  // before, so "Loan Periodic Statement July 2026" reads as every month's.
+  // A tax form keeps every year: the year is what tells one form from
+  // another, and tax forms keep a season of their own, not a series.
+  const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t|tember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b/g;
+  function titleKind(title, date, kind) {
+    if (kind === "tax") return tidy(String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(MONTHS, " "));
+    const year = Number(date.slice(0, 4));
+    const own = new RegExp(`\\b(${year}|${year - 1})\\b`, "g");
+    return tidy(String(title).toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(MONTHS, " ").replace(own, " "));
+  }
+
+  // The first 16 hex digits of a text's SHA-256.
+  async function digest(text) {
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+    return Array.from(bytes.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   // Every element, through every open shadow root.
   function deep(root, out = []) {
     for (const el of root.querySelectorAll("*")) {
@@ -156,10 +175,14 @@
     const ids = [...new Set(entries.map((e) => e.account))];
     const labels = [...new Set(rows.map((r) => r.account))];
     if (ids.length !== labels.length) return { why: "The rows name another number of accounts than the answer." };
-    if (ids.length <= 1) return { names: new Map(ids.map((id) => [id, ""])) };
+    if (ids.length <= 1) {
+      const tail = rows.length ? rows[0].last4 : "";
+      return { names: new Map(ids.map((id) => [id, ""])), tails: new Map(ids.map((id) => [id, tail])) };
+    }
     const byLabel = new Map(labels.map((l) => [shapeOf(rows.filter((r) => r.account === l).map((r) => key(r.title, r.type))), l]));
     if (byLabel.size !== labels.length) return { why: "Two accounts on the page hold the same documents, so they cannot be told apart." };
     const names = new Map();
+    const byTail = new Map();
     const tails = new Set();
     const used = new Set();
     for (const id of ids) {
@@ -170,8 +193,9 @@
       if (tails.has(last4)) return { why: "Two accounts end in the same four digits." };
       tails.add(last4);
       names.set(id, `(x${last4})`);
+      byTail.set(id, last4);
     }
-    return { names };
+    return { names, tails: byTail };
   }
 
   async function readList() {
@@ -214,16 +238,33 @@
     if (wrong) return stop(wrong);
     const named = accountNames(drawn.rows, read.entries);
     if (named.why) return stop(named.why);
-    const docs = read.entries.map(({ id, date, title, account }) => {
+    // Simmons gives each document a new id every session, so a document is
+    // known by what lasts: its kind, account's last four, date and the kind
+    // of title it has, as "statement-x0042-2026-07-10-<digest>". The digest
+    // is of the title without its month names and numbers, so one account's
+    // monthly statements stay one series for cadence.js (which takes the date
+    // out of an id) and a retitled document is never taken for the old one.
+    // A digest, so no title reaches a log; the kind leads, so "tax" is where
+    // isTaxDocument looks. Documents alike in all of this cannot be told
+    // apart from one session to the next, so each adds the bank's id of this
+    // session. Each hex part follows a letter, so no part of it reads as a
+    // tax form's number: they may be saved again, but neither is skipped.
+    const docs = [];
+    for (const { id: docId, date, title, kind, account } of read.entries) {
       const name = named.names.get(account);
-      return { id, date, title: name ? `${title} ${name}` : title, method: "fetch" };
-    });
+      const sort = await digest(titleKind(title, date, kind));
+      docs.push({ id: `${kind}-x${named.tails.get(account)}-${date}-t${sort}`, docId, date, kind,
+        title: name ? `${title} ${name}` : title, method: "fetch" });
+    }
+    const count = new Map();
+    for (const d of docs) count.set(d.id, (count.get(d.id) || 0) + 1);
+    for (const d of docs) if (count.get(d.id) > 1) d.id += `-b${d.docId.replace(/-/g, "").toLowerCase()}`;
     docs.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return { state: "ok", docs };
   }
 
   async function fetchPdf(doc) {
-    const id = doc && doc.id;
+    const id = doc && doc.docId;
     if (typeof id !== "string" || !UUID_RE.test(id)) return { ok: false, why: "not a document id" };
     const calls = listCalls();
     if (calls.length !== 1) return { ok: false, why: "The page's own list call was not found." };

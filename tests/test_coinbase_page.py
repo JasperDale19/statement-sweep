@@ -547,3 +547,72 @@ def test_the_card_statement_host_is_the_one_file_host():
     meta = json.loads((ROOT / "providers" / "coinbase.meta.json").read_text())
     assert meta["fileHosts"] == ["statements.cardless.com"]
     assert meta.get("enabled", True) is True
+
+
+# Coinbase draws its spinner first and the months after, which under a busy
+# sync can take longer than the quick wait. The page's clock is moved on by
+# hand, so a minute passes in a moment.
+SPINNER = "<div id=s data-testid='spinner'>Loading</div>"
+ROWS = "".join(f"<div class='row'>{r}{BUTTONS}</div>" for r in GOOD)
+
+
+def start_reading(tab):
+    # Each look at the clock is counted, so a step waits for the read to have
+    # looked again rather than for a set time.
+    tab.evaluate("window.__skew = 0; window.__looks = 0; const real = Date.now;"
+                 "Date.now = () => { window.__looks++; return real() + window.__skew; };"
+                 "window.__got = null; window.__read = __sweep.readList().then((r) => (window.__got = r)); 0")
+
+
+def after(tab, ms):
+    """Moves the page's clock `ms` on, waits until the read has looked at it
+    twice, and gives its answer, or None while it is still waiting."""
+    looks = tab.evaluate(f"window.__skew += {ms}; window.__looks")
+    tab.wait_for_function(f"window.__got !== null || window.__looks >= {looks + 2}")
+    return tab.evaluate("window.__got")
+
+
+def finished(tab, ms):
+    """Moves the page's clock `ms` on; the read must answer at once."""
+    tab.evaluate(f"window.__skew += {ms}")
+    tab.wait_for_function("window.__got !== null", timeout=3000)
+    return tab.evaluate("window.__got")
+
+
+def test_months_that_come_while_the_spinner_shows_are_read(tab):
+    load(tab, f"<main>{SPINNER}</main>")
+    start_reading(tab)
+    assert after(tab, 30000) is None
+    tab.evaluate("(rows) => { document.getElementById('s').remove();"
+                 " document.querySelector('main').insertAdjacentHTML('afterbegin', rows) }", ROWS)
+    got = finished(tab, 0)
+    assert got["state"] == "ok" and [d["id"] for d in got["docs"]] == ["2026-09", "2026-08"]
+
+
+def test_a_spinner_that_never_ends_stops_at_its_cap(tab):
+    load(tab, f"<main>{SPINNER}</main>")
+    start_reading(tab)
+    assert after(tab, 40000) is None
+    assert finished(tab, 5000) == {"state": "stopped", "docs": [],
+                                   "why": "Coinbase's Statements page was still loading after 45 seconds."}
+
+
+def test_with_no_spinner_an_empty_page_still_stops_at_the_quick_wait(tab):
+    load(tab, "<main></main>")
+    start_reading(tab)
+    assert finished(tab, 13000) == {"state": "stopped", "docs": [],
+                                    "why": "Coinbase's Statements page showed no months."}
+
+
+def test_a_slow_load_more_stops_in_time_and_keeps_the_months_shown(tab):
+    # Each press takes the page's clock 30 seconds on, so the whole read would
+    # run past the engine's two minutes.
+    load(tab, statements(*GOOD, after=more_button(more=[])).replace("window.endless=false", "window.endless=true")
+         .replace("window.step=2", "window.step=1").replace("loads++;", "loads++;window.__skew+=30000;"),
+         owner={"first_transaction_date": "2012-01-09"})
+    tab.evaluate("window.__skew = 0; const real = Date.now; Date.now = () => real() + window.__skew")
+    got = walk(tab)
+    assert got["state"] == "stopped" and "slow to load whole" in got["why"]
+    assert tab.evaluate("loads") == 3
+    # The two months first shown and the three the presses brought are kept.
+    assert len([d for d in got["docs"] if d["method"] == "click"]) == 5

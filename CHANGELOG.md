@@ -5,6 +5,25 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- TriNet takes you to its sign-in page when you are signed out. Its Paychecks
+  page stays blank with no way to sign in, so a sync waited there until it
+  gave up. The sweep's own TriNet tab now goes to TriNet's sign-in, and the
+  sync carries on once you are in.
+- Coinbase waits for its Statements page while the page is still loading,
+  up to 45 seconds, instead of stopping after 12 seconds with "showed no
+  months". A sync with many sites at once had made it miss new statements.
+- Robinhood Crypto account statements are saved. They open from a second
+  Robinhood storage address, which Statement Sweep did not trust, so each
+  was refused (and Chrome left a copy in Downloads) and the site stopped
+  after three.
+- Simmons Bank no longer saves every document again on each sync. Simmons
+  gives its documents new ids each time you sign in, so a sync could not
+  tell what it had already saved and saved it all again as a copy. Each
+  document is now known by its kind, date, account and title (two that
+  are alike in all of these may still be saved again, never skipped). The first
+  sync after this update may save the list once more, as it cannot match
+  what was recorded under the old ids; after that only new documents are
+  saved.
 - Northpointe Bank (personal banking) is a new site. Sign in once in its
   tab, and Statement Sweep opens Documents there by itself and saves each
   account's statements, notices and tax forms, All In One Loan included.
