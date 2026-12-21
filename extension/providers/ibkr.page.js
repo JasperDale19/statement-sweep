@@ -46,6 +46,8 @@
     }
   }
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  // Drawn to be seen, and not still transparent.
+  const drawn = (el) => visible(el) && el.checkVisibility({ opacityProperty: true });
   const optionsOf = (select) => Array.from(select.options, (o) => o.textContent.trim());
   // The Period dropdown offers Monthly with Daily and its other spans. Live,
   // an account under a year old shows no Annual (Daily, Custom Date Range,
@@ -71,18 +73,19 @@
   // After sign-in IBKR moves the tab to a regional server (ndcdyn and the
   // like) and shows its portal. Statements live in Account Management on that
   // same server. In a tab the sweep may walk, it goes there, once for each
-  // sign-in (or half hour); in a tab of yours it asks to carry on in it, since a second
-  // sign-in elsewhere would end this one.
+  // sign-in (or half hour); in a tab of yours it asks to carry on in it, since
+  // a second sign-in elsewhere would end this one.
   //
-  // The portal opens at "#/" and moves on to "#/dashboard" once it is ready.
-  // Left before that, IBKR answers Statements with its expired page and signs
-  // you out, so the portal is given time to settle first.
+  // Left before the portal is ready, IBKR answers Statements with its expired
+  // page and signs you out, so it is given time to settle first. Its menu
+  // being drawn is the sign of it: the address may be "#/" or "#/dashboard".
   const IBKR_HOST = /(^|\.)interactivebrokers\.(com|co\.uk|ie)$/i;
   const statementsHere = () => `https://${location.hostname}/AccountManagement/AmAuthentication?action=RM_STATEMENTS&service=AM.LOGIN&webaccess=true`;
   const TO_STATEMENTS = "statementSweepToStatements";
-  const PORTAL_WAIT_MS = 30000, PORTAL_SETTLE_MS = 3000, LEAVING_MS = 30000, ONE_TRY_MS = 30 * 60000;
-  const settling = () => location.pathname.toLowerCase().startsWith("/portal") && /^#?\/?$/.test(location.hash);
-  // Whether the portal has stayed past "#/" for PORTAL_SETTLE_MS together.
+  const PORTAL_WAIT_MS = 60000, PORTAL_SETTLE_MS = 3000, LEAVING_MS = 30000, ONE_TRY_MS = 30 * 60000;
+  const settling = () => !Array.from(document.querySelectorAll("button, a")).some((el) => (
+    /^\s*Performance & Reports\s*$/i.test(el.textContent) && drawn(el)));
+  // Whether the portal has stayed drawn for PORTAL_SETTLE_MS together.
   async function settled() {
     const end = Date.now() + PORTAL_WAIT_MS;
     let since = null;
@@ -92,6 +95,8 @@
     try {
       for (;;) {
         const now = Date.now();
+        // A sign-in or a question needs you now, not after the wait.
+        if (signedOut() || screenState()) return false;
         if (settling()) since = null;
         else if (since === null) since = now;
         else if (now - since >= PORTAL_SETTLE_MS) return true;
@@ -305,7 +310,10 @@
   // A security question or a request to slow down, or null.
   function screenState() {
     const body = (document.body && document.body.innerText) || "";
-    const screen = `${document.title}\n${body.slice(0, 1500)}`.toLowerCase();
+    // A dialog is read whole, since it can sit after a long page's text.
+    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [role='alertdialog'], [aria-modal='true'], dialog[open]"))
+      .filter(drawn).map((d) => d.innerText).join("\n");
+    const screen = `${document.title}\n${body.slice(0, 1500)}\n${dialogs}`.toLowerCase();
     if (CHALLENGE_MARKERS.some((m) => screen.includes(m))) return { state: "challenge" };
     if (RATE_LIMITS.some((re) => re.test(screen))) {
       return { state: "stopped", why: "Interactive Brokers says to slow down and try later.", docs: [] };

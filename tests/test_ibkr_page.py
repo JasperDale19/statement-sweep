@@ -137,7 +137,7 @@ def test_the_portal_in_a_tab_of_yours_asks_to_be_carried_on_in(tab):
 def test_the_portal_on_a_regional_server_goes_to_statements_on_that_server(tab, host):
     # After sign-in IBKR moves the tab to a regional server such as ndcdyn.
     # In the sweep's own tab it goes to Statements there, once.
-    load(tab, f"https://{host}/portal/?loginType=1#/dashboard", "<h1>Portfolio</h1>")
+    load(tab, f"https://{host}/portal/?loginType=1#/dashboard", HOME)
     got = tab.evaluate("__sweep.readList({walk: true})")
     assert got == {"state": "walking"}
     tab.wait_for_url(f"https://{host}/AccountManagement/**")
@@ -149,21 +149,24 @@ STAMP = "statementSweepToStatements"
 WALK = "__sweep.readList({walk: true})"
 
 
-def portal(tab, route="#/dashboard", ago=None):
+HOME = "<header><button>Portfolio</button><button>Performance &amp; Reports</button></header><h1>Dashboard</h1>"
+
+
+def portal(tab, route="#/dashboard", ago=None, body=HOME):
     """The portal at `route`, `ago` ms after the sweep last left for Statements."""
     load(tab, "https://cdcdyn.interactivebrokers.com/blank", "")
-    load(tab, PORTAL + route, "<h1>Portfolio</h1>")
+    load(tab, PORTAL + route, body)
     tab.evaluate("([k, ago]) => ago === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, String(Date.now() - ago))", [STAMP, ago])
 
 
 def test_the_portal_is_left_only_once_it_has_settled(tab):
     # Left the moment it appears, at "#/", IBKR answers Statements with its
     # expired page and signs the person out.
-    portal(tab, "#/")
+    portal(tab, "#/", body="<p>Loading</p>")
     tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
     tab.wait_for_timeout(1500)
     assert tab.url == PORTAL + "#/" and tab.evaluate("window.__done") is None
-    tab.evaluate("location.hash = '#/dashboard'")
+    tab.evaluate("(h) => { document.body.innerHTML = h; location.hash = '#/dashboard'; }", HOME)
     tab.wait_for_url("**/AccountManagement/**", timeout=8000)
 
 
@@ -172,11 +175,48 @@ def later(tab, ms):
     tab.evaluate("(ms) => { const now = Date.now.bind(Date); Date.now = () => now() + ms; }", ms)
 
 
+def test_a_home_page_drawn_at_the_plain_route_is_ready(tab):
+    # Live, some servers draw the whole home page and stay at "#/".
+    portal(tab, "#/", body=HOME)
+    assert tab.evaluate(WALK) == {"state": "walking"}
+    tab.wait_for_url("**/AccountManagement/**", timeout=8000)
+
+
+def test_a_dashboard_route_with_nothing_drawn_is_not_ready(tab):
+    portal(tab, body="<p>Loading</p>")
+    tab.evaluate(f"{WALK}; 0")
+    tab.wait_for_timeout(4500)
+    assert tab.url == PORTAL + "#/dashboard"
+
+
+def test_a_security_dialog_over_a_drawn_home_page_is_a_challenge(tab):
+    portal(tab, body=HOME + "<p>" + "Holdings " * 400 + "</p>")
+    tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
+    tab.wait_for_timeout(500)
+    tab.evaluate("document.body.insertAdjacentHTML('beforeend', '<div role=dialog>Verify your identity</div>')")
+    tab.wait_for_function("window.__done !== null", timeout=3000)
+    assert tab.evaluate("window.__done.state") == "challenge" and tab.url == PORTAL + "#/dashboard"
+
+
+def test_a_transparent_dialog_asks_nothing(tab):
+    portal(tab, body=HOME + "<div style='opacity:0'><div role=dialog>Verify your identity</div></div>" .replace("<div role", "<p>" + "Holdings " * 400 + "</p><div role"))
+    assert tab.evaluate(WALK) == {"state": "walking"}
+
+
+def test_a_menu_still_transparent_is_not_ready(tab):
+    portal(tab, body=f"<div id=all style='opacity:0'>{HOME}</div>")
+    tab.evaluate(f"{WALK}; 0")
+    tab.wait_for_timeout(4000)
+    assert tab.url == PORTAL + "#/dashboard"
+    tab.evaluate("document.getElementById('all').style.opacity = 1")
+    tab.wait_for_url("**/AccountManagement/**", timeout=8000)
+
+
 def test_a_portal_that_never_settles_is_not_left(tab):
-    portal(tab, "#/")
+    portal(tab, "#/", body="<p>Loading</p>")
     tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
     tab.wait_for_timeout(300)
-    later(tab, 60000)
+    later(tab, 90000)
     tab.wait_for_function("window.__done !== null", timeout=5000)
     got = tab.evaluate("window.__done")
     assert got["state"] == "stopped" and "home page" in got["why"]
@@ -187,10 +227,10 @@ def test_a_portal_that_goes_back_to_loading_starts_its_settling_again(tab):
     portal(tab)
     tab.evaluate(f"{WALK}; 0")
     tab.wait_for_timeout(1000)
-    tab.evaluate("location.hash = '#/'")
+    tab.evaluate("() => { document.body.innerHTML = '<p>Loading</p>'; location.hash = '#/'; }")
     tab.wait_for_timeout(3000)
     assert tab.url == PORTAL + "#/"
-    tab.evaluate("location.hash = '#/dashboard'")
+    tab.evaluate("(h) => { document.body.innerHTML = h; location.hash = '#/dashboard'; }", HOME)
     tab.wait_for_url("**/AccountManagement/**", timeout=8000)
 
 
@@ -217,11 +257,11 @@ def test_a_question_asked_while_the_portal_settles_is_not_left(tab, words, state
 
 
 def test_a_question_on_a_portal_that_never_settles_is_known(tab):
-    portal(tab, "#/")
+    portal(tab, "#/", body="<p>Loading</p>")
     tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
     tab.wait_for_timeout(300)
     tab.evaluate("document.body.textContent = 'Open the IBKR notification on your phone'")
-    later(tab, 60000)
+    later(tab, 90000)
     tab.wait_for_function("window.__done !== null", timeout=5000)
     assert tab.evaluate("window.__done.state") == "challenge"
 
@@ -257,7 +297,7 @@ def test_signing_in_again_lets_it_go_to_statements_again(tab):
     portal(tab, ago=45000)
     load(tab, "https://cdcdyn.interactivebrokers.com/sso/Login", "<input type=password>")
     assert tab.evaluate(WALK) == {"state": "signed_out"}
-    load(tab, PORTAL + "#/dashboard", "<h1>Portfolio</h1>")
+    load(tab, PORTAL + "#/dashboard", HOME)
     assert tab.evaluate(WALK) == {"state": "walking"}
     tab.wait_for_url("**/AccountManagement/**")
 
@@ -265,12 +305,12 @@ def test_signing_in_again_lets_it_go_to_statements_again(tab):
 def test_two_reads_of_a_settling_portal_never_stop_the_site(tab):
     # A route change can make the engine read the page again while the first
     # read still waits for the portal.
-    portal(tab, "#/")
+    portal(tab, "#/", body="<p>Loading</p>")
     tab.evaluate(f"window.__got = []; for (let i = 0; i < 2; i++) {WALK}.then((r) => window.__got.push(r.state)); 0")
     tab.evaluate("""() => { const s = Storage.prototype.setItem; window.__sets = 0;
       Storage.prototype.setItem = function (k, v) { if (k === 'statementSweepToStatements') window.__sets += 1; sessionStorage_log(window.__sets); return s.call(this, k, v); };
       window.sessionStorage_log = (n) => s.call(sessionStorage, 'sets', String(n)); }""")
-    tab.evaluate("location.hash = '#/dashboard'")
+    tab.evaluate("(h) => { document.body.innerHTML = h; location.hash = '#/dashboard'; }", HOME)
     tab.wait_for_url("**/AccountManagement/**", timeout=8000)
     assert tab.evaluate("sessionStorage.getItem('sets')") == "1"
 
