@@ -5,6 +5,7 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- The popup lists sites in order of name, under each of its headings.
 - A site with several accounts is due when any one of them is. A new checking
   statement no longer hides a card that is behind.
 - Chase Business reaches every account. It waited about 16 seconds on each

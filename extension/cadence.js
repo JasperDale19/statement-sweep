@@ -337,8 +337,6 @@ export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrive
   };
 }
 
-// The order PaperPull's home page lists accounts in, most in need first.
-const RANK = { [OVERDUE]: 0, [DUE]: 1, tax: 1, gap: 2, [NEVER]: 3, [UNKNOWN]: 4, [CHECKED]: 5, [CURRENT]: 5 };
 // One word for where a site stands, as PaperPull's _account_state: how
 // current it is first, then tax forms waiting, then gaps.
 export function stateOf(s) {
@@ -347,7 +345,6 @@ export function stateOf(s) {
   if (s.gaps.length) return "gap";
   return s.status;
 }
-export const rankOf = (s) => RANK[stateOf(s)] ?? 9;
 // Whether Get New Documents runs it: anything that may have something new,
 // or that has too little history to say. Up to date sites are left out.
 export const needsRun = (s) => stateOf(s) !== CURRENT && stateOf(s) !== CHECKED;

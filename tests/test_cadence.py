@@ -341,14 +341,6 @@ def test_get_new_runs_all_but_the_up_to_date(tab):
     assert call(tab, "needsRun", never) and not call(tab, "isDue", never)
 
 
-def test_the_order_is_paperpulls_most_in_need_first(tab):
-    ranks = [call(tab, "rankOf", status(tab, {"S": d})) for d in (
-        every(12, end=TODAY - timedelta(days=95)), every(12, end=TODAY - timedelta(days=50)),
-        months(24, skip={10}, start=TODAY - timedelta(days=30 * 23)), every(1), every(12))]
-    ranks.insert(3, call(tab, "rankOf", call(tab, "siteStatus", {}, TODAY.isoformat())))
-    assert ranks == sorted(ranks) and len(set(ranks)) == 6
-
-
 def test_a_dismissed_gap_is_not_shown_or_counted_but_a_new_one_is(tab):
     monthly = [date(2026, m, 28) for m in range(1, 11) if m != 3]
     rec = record({"S": monthly})

@@ -70,8 +70,8 @@ def unfold(tab):
         tab.click("details.fold > summary")
 
 
-def names_in_site_order(tab):
-    return tab.evaluate("async () => (await import('/providers/index.js')).PROVIDERS.map((p) => p.name)")
+def a_to_z(names):
+    return sorted(names, key=str.casefold)
 
 
 def test_before_any_run_it_says_how_many_sites_need_updating(tab):
@@ -266,7 +266,7 @@ def test_each_site_has_its_own_icon_from_chromes_favicon_cache(tab):
     import json, urllib.parse
     show(tab)
     icons = tab.locator("li .name img.favicon").evaluate_all("i => i.map(x => [x.getAttribute('src'), x.alt, x.getAttribute('aria-hidden')])")
-    listed = json.loads(tab.evaluate("import('/providers/index.js').then(m => JSON.stringify(m.PROVIDERS.map(p => p.listUrl)))"))
+    listed = json.loads(tab.evaluate("import('/providers/index.js').then(m => JSON.stringify([...m.PROVIDERS].sort((a, b) => a.name.localeCompare(b.name)).map(p => p.listUrl)))"))
     assert len(icons) == len(listed) == tab.locator("li").count()
     for (src, alt, hidden), url in zip(icons, listed):
         parts = urllib.parse.urlsplit(src)
@@ -325,11 +325,16 @@ def test_each_site_says_where_it_stands_under_its_name(tab):
     assert when["y"] >= name["y"] + name["height"] - 1 and abs(when["x"] - (name["x"] + 23)) < 2
 
 
-def test_rows_are_ordered_by_what_needs_you(tab):
+def test_every_list_is_in_order_of_name(tab):
+    # Late or not, a site is found by its name.
+    show(tab, local=LATE, off=["nelnet", "netbenefits"])
+    look, rest = names_under(tab, "look"), names_under(tab, "rest")
+    assert len(look) > 5 and look == a_to_z(look)
+    assert rest == ["Chase", "Fidelity NetBenefits", "Nelnet"]
+
+
+def test_what_is_up_to_date_is_folded_away(tab):
     show(tab, local=LATE)
-    names = [n for n, _, _ in whens(tab)]
-    assert names[:3] == ["American Express", "PayPal", "SDG&E"]
-    assert names[-1] == "Chase" and names.index("Alpaca") < names.index("IRS") < names.index("Chase")
     # The one site up to date is folded away, and the fold says when it is next due.
     assert headings(tab) == ["Needs a Look"] and names_under(tab, "rest") == ["Chase"]
     assert not tab.evaluate("document.querySelector('details.fold').open")
@@ -342,18 +347,19 @@ def test_after_a_run_what_stopped_needs_a_look_and_what_is_done_folds_away(tab):
     show(tab, {"chase": st("ok", "1 new."), "irs": st("bad", "Skipped.")}, local=LATE)
     assert headings(tab) == ["Needs a Look"]
     look = names_under(tab, "look")
-    assert look[:3] == ["American Express", "PayPal", "SDG&E"] and "IRS" in look
+    assert {"American Express", "PayPal", "SDG&E", "IRS"} <= set(look) and look == a_to_z(look)
     assert names_under(tab, "rest") == ["Chase"]
     assert tab.text_content("li:has(button[aria-label='Run Chase']) .when") == "1 new · Up to date · next around Dec 1"
 
 
-def test_while_a_sync_goes_its_sites_keep_one_order(tab):
-    # Done or still going, the run's sites stay where they are; the rest keep their order by need.
-    show(tab, {"irs": st("working", "Looking…"), "chase": st("ok", "1 new.")}, local=LATE)
-    assert headings(tab) == ["This Sync", "Not in This Sync"]
-    run = names_under(tab, "run")
-    assert sorted(run) == ["Chase", "IRS"] and run == [n for n in names_in_site_order(tab) if n in run]
-    assert names_under(tab, "")[:3] == ["American Express", "PayPal", "SDG&E"]
+def test_while_a_sync_goes_each_list_is_in_order_of_name(tab):
+    # Done or still going, a site keeps its place, since its name does not change.
+    show(tab, {"nelnet": st("working", "Looking…"), "netbenefits": st("ok", "1 new."), "ibkr": st("needs_you", "Sign in."), "amex": st("needs_you", "Sign in."), "bilt": st("needs_you", "Sign in."), "alpaca": st("needs_you", "Sign in.")}, local=LATE)
+    assert headings(tab) == ["Needs You", "This Sync", "Not in This Sync"]
+    assert names_under(tab, "needs_you") == ["Alpaca", "American Express", "Bilt Card", "Interactive Brokers"]
+    assert names_under(tab, "run") == ["Fidelity NetBenefits", "Nelnet"]
+    others = names_under(tab, "")
+    assert len(others) > 5 and others == a_to_z(others)
 
 
 def test_get_new_runs_only_what_needs_running(tab):
