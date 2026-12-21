@@ -301,6 +301,18 @@ export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrive
   const unfinishedDay = dayOf(unfinished);
   const cutShort = unfinishedDay !== null && !(checkedDay !== null && checkedDay > unfinishedDay);
   if (cutShort && (status === CURRENT || status === CHECKED)) status = DUE;
+  // One account's recent document says nothing of another's (Chase Business:
+  // checking up to date, the card a month behind), so each with a schedule of
+  // its own is looked at too. One quiet for three cycles is taken for closed.
+  const behind = Object.values(bySeries).some((days) => {
+    const every = gapMedian(days);
+    if (!every) return false;
+    const newest = Math.max(...days);
+    const age = now - newest - lagDays;
+    const looked = checkedDay !== null && checkedDay >= newest && now < checkedDay + recheckDays(every);
+    return age > every * 1.3 && age <= every * 3 && !looked;
+  });
+  if (behind && (status === CURRENT || status === CHECKED)) status = DUE;
   const gapSeries = {};
   for (const d of dated) (gapSeries[seriesOf(d.id)] ||= []).push(d.day);
   const allGaps = groupGaps(findGaps(gapSeries));
@@ -320,7 +332,7 @@ export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrive
     lagDays,
     checked: checkedDay === null ? null : isoOf(checkedDay),
     nextCheck: status === CHECKED ? isoOf(nextCheck) : null,
-    unfinished: cutShort,
+    unfinished: cutShort, behind,
     gaps, gapsDismissed, tax: season,
   };
 }
@@ -388,7 +400,8 @@ export function statusWords(s, today, { skipped = false } = {}) {
       break;
     }
     case CHECKED: parts.push(`Checked ${when(s.checked)} · nothing new yet · next check ${when(s.nextCheck)}`); break;
-    case DUE: parts.push(s.unfinished ? "Last sync did not finish · run it again" : `New one likely · expected around ${when(s.expected)}`); break;
+    case DUE: parts.push(s.unfinished ? "Last sync did not finish · run it again"
+      : s.behind && dayOf(s.expected) > now ? "Another account's document is due" : `New one likely · expected around ${when(s.expected)}`); break;
     case OVERDUE: parts.push(`Overdue by ${s.overdueBy} ${s.overdueBy === 1 ? "day" : "days"} · newest ${when(s.newest)}`); break;
     default: break;
   }

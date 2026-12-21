@@ -498,3 +498,40 @@ def test_an_overdue_site_stays_overdue_when_unfinished(tab):
 def test_the_stored_unfinished_day_is_read(tab):
     assert call(tab, "recordOf", {"seen:s": ["a"], "unfinished:s": "2026-11-01"}, "s")["unfinished"] == "2026-11-01"
     assert call(tab, "recordOf", {"seen:s": ["a"], "unfinished:s": 7}, "s")["unfinished"] == ""
+
+
+# ---- one account behind the others ---------------------------------------------
+
+def two(tab, card_age, n=6, **extra):
+    """Checking 5 days old, and a card whose newest is `card_age` days old."""
+    series = {"chk": every(12, end=TODAY - timedelta(days=5)), "card": every(n, end=TODAY - timedelta(days=card_age))}
+    return call(tab, "siteStatus", with_extra(series, **extra), TODAY.isoformat())
+
+
+@pytest.mark.parametrize("age,want", [(5, "current"), (39, "current"), (40, "due"), (90, "due"), (91, "current")])
+def test_a_site_is_due_when_any_of_its_accounts_is(tab, age, want):
+    # Past three cycles the account is taken for a closed one.
+    s = two(tab, age)
+    assert s["status"] == want and call(tab, "needsRun", s) is (want == "due")
+    if want == "due":
+        assert call(tab, "statusWords", s, TODAY.isoformat()).startswith("Another account's document is due")
+
+
+def test_an_account_with_too_little_history_makes_nothing_due(tab):
+    assert two(tab, 60, n=2)["status"] == "current"
+
+
+def test_an_account_behind_is_left_a_few_days_once_looked_at(tab):
+    assert two(tab, 60, checked=(TODAY - timedelta(days=1)).isoformat())["status"] == "current"
+    assert two(tab, 60, checked=(TODAY - timedelta(days=8)).isoformat())["status"] == "due"
+
+
+def test_tax_forms_never_count_as_an_account_behind(tab):
+    r = record({"chk": every(12, end=TODAY - timedelta(days=5)), "form": every(6, end=TODAY - timedelta(days=60))}, tax=["form"])
+    assert call(tab, "siteStatus", r, TODAY.isoformat())["status"] == "current"
+
+
+def test_an_account_behind_outweighs_the_sites_own_wait(tab):
+    series = {"week": every(8, end=TODAY - timedelta(days=20), gap=7), "three": every(8, end=TODAY - timedelta(days=25), gap=21)}
+    got = call(tab, "siteStatus", with_extra(series, checked=(TODAY - timedelta(days=3)).isoformat()), TODAY.isoformat())
+    assert got["behind"] and call(tab, "needsRun", got)
