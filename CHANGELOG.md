@@ -5,6 +5,9 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Interactive Brokers no longer signs you out right after you sign in. The
+  sync left IBKR's home page for Statements before that page was ready, and
+  could also give up while Statements was still loading. It now waits for both.
 - Bilt Card statements are found again. Bilt's wallet stopped showing the
   card's last four digits, which Statement Sweep looked for.
 - A site whose sync saved something and then stopped partway is no longer

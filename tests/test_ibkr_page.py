@@ -144,6 +144,137 @@ def test_the_portal_on_a_regional_server_goes_to_statements_on_that_server(tab, 
     assert "action=RM_STATEMENTS" in tab.url
 
 
+PORTAL = "https://cdcdyn.interactivebrokers.com/portal/"
+STAMP = "statementSweepToStatements"
+WALK = "__sweep.readList({walk: true})"
+
+
+def portal(tab, route="#/dashboard", ago=None):
+    """The portal at `route`, `ago` ms after the sweep last left for Statements."""
+    load(tab, "https://cdcdyn.interactivebrokers.com/blank", "")
+    load(tab, PORTAL + route, "<h1>Portfolio</h1>")
+    tab.evaluate("([k, ago]) => ago === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, String(Date.now() - ago))", [STAMP, ago])
+
+
+def test_the_portal_is_left_only_once_it_has_settled(tab):
+    # Left the moment it appears, at "#/", IBKR answers Statements with its
+    # expired page and signs the person out.
+    portal(tab, "#/")
+    tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
+    tab.wait_for_timeout(1500)
+    assert tab.url == PORTAL + "#/" and tab.evaluate("window.__done") is None
+    tab.evaluate("location.hash = '#/dashboard'")
+    tab.wait_for_url("**/AccountManagement/**", timeout=8000)
+
+
+def later(tab, ms):
+    """Moves the page's clock on, so a long wait ends at its next look."""
+    tab.evaluate("(ms) => { const now = Date.now.bind(Date); Date.now = () => now() + ms; }", ms)
+
+
+def test_a_portal_that_never_settles_is_not_left(tab):
+    portal(tab, "#/")
+    tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
+    tab.wait_for_timeout(300)
+    later(tab, 60000)
+    tab.wait_for_function("window.__done !== null", timeout=5000)
+    got = tab.evaluate("window.__done")
+    assert got["state"] == "stopped" and "home page" in got["why"]
+    assert tab.url == PORTAL + "#/" and tab.evaluate("(k) => sessionStorage.getItem(k)", STAMP) is None
+
+
+def test_a_portal_that_goes_back_to_loading_starts_its_settling_again(tab):
+    portal(tab)
+    tab.evaluate(f"{WALK}; 0")
+    tab.wait_for_timeout(1000)
+    tab.evaluate("location.hash = '#/'")
+    tab.wait_for_timeout(3000)
+    assert tab.url == PORTAL + "#/"
+    tab.evaluate("location.hash = '#/dashboard'")
+    tab.wait_for_url("**/AccountManagement/**", timeout=8000)
+
+
+def test_a_return_to_loading_too_quick_to_see_still_starts_over(tab):
+    portal(tab)
+    tab.evaluate(f"window.__t0 = Date.now(); {WALK}; 0")
+    tab.wait_for_timeout(2000)
+    # Away and back within one look.
+    tab.evaluate("location.hash = '#/'; location.hash = '#/dashboard'; 0")
+    tab.wait_for_timeout(2000)
+    assert tab.url == PORTAL + "#/dashboard"
+    tab.wait_for_url("**/AccountManagement/**", timeout=8000)
+
+
+@pytest.mark.parametrize("words,state", [
+    ("Open the IBKR notification on your phone", "challenge"), ("Too many attempts", "stopped")])
+def test_a_question_asked_while_the_portal_settles_is_not_left(tab, words, state):
+    portal(tab)
+    tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
+    tab.wait_for_timeout(500)
+    tab.evaluate("(w) => { document.body.textContent = w; }", words)
+    tab.wait_for_function("window.__done !== null", timeout=8000)
+    assert tab.evaluate("window.__done.state") == state and tab.url == PORTAL + "#/dashboard"
+
+
+def test_a_question_on_a_portal_that_never_settles_is_known(tab):
+    portal(tab, "#/")
+    tab.evaluate(f"window.__done = null; {WALK}.then((r) => {{ window.__done = r; }}); 0")
+    tab.wait_for_timeout(300)
+    tab.evaluate("document.body.textContent = 'Open the IBKR notification on your phone'")
+    later(tab, 60000)
+    tab.wait_for_function("window.__done !== null", timeout=5000)
+    assert tab.evaluate("window.__done.state") == "challenge"
+
+
+def test_a_new_sync_in_a_kept_tab_may_go_to_statements_again(tab):
+    # The engine first looks at an open tab without walking it.
+    portal(tab, ago=90000)
+    assert read(tab)["state"] == "ready"
+    assert tab.evaluate(WALK) == {"state": "walking"}
+
+
+def test_statements_once_shown_settles_the_way_there(tab):
+    load(tab, "/AccountManagement/x", statements())
+    tab.evaluate("(k) => sessionStorage.setItem(k, String(Date.now()))", STAMP)
+    assert tab.evaluate(WALK)["state"] == "ok"
+    assert tab.evaluate("(k) => sessionStorage.getItem(k)", STAMP) is None
+
+
+def test_a_statements_page_still_on_its_way_is_waited_for(tab):
+    portal(tab, ago=2000)
+    assert tab.evaluate(WALK) == {"state": "walking"}
+    assert tab.url == PORTAL + "#/dashboard"
+
+
+@pytest.mark.parametrize("ago", [45000, 90000, 20 * 60000])
+def test_a_statements_page_that_never_comes_stops_and_is_not_tried_again(tab, ago):
+    portal(tab, ago=ago)
+    got = tab.evaluate(WALK)
+    assert got["state"] == "stopped" and "did not open Statements" in got["why"]
+
+
+def test_signing_in_again_lets_it_go_to_statements_again(tab):
+    portal(tab, ago=45000)
+    load(tab, "https://cdcdyn.interactivebrokers.com/sso/Login", "<input type=password>")
+    assert tab.evaluate(WALK) == {"state": "signed_out"}
+    load(tab, PORTAL + "#/dashboard", "<h1>Portfolio</h1>")
+    assert tab.evaluate(WALK) == {"state": "walking"}
+    tab.wait_for_url("**/AccountManagement/**")
+
+
+def test_two_reads_of_a_settling_portal_never_stop_the_site(tab):
+    # A route change can make the engine read the page again while the first
+    # read still waits for the portal.
+    portal(tab, "#/")
+    tab.evaluate(f"window.__got = []; for (let i = 0; i < 2; i++) {WALK}.then((r) => window.__got.push(r.state)); 0")
+    tab.evaluate("""() => { const s = Storage.prototype.setItem; window.__sets = 0;
+      Storage.prototype.setItem = function (k, v) { if (k === 'statementSweepToStatements') window.__sets += 1; sessionStorage_log(window.__sets); return s.call(this, k, v); };
+      window.sessionStorage_log = (n) => s.call(sessionStorage, 'sets', String(n)); }""")
+    tab.evaluate("location.hash = '#/dashboard'")
+    tab.wait_for_url("**/AccountManagement/**", timeout=8000)
+    assert tab.evaluate("sessionStorage.getItem('sets')") == "1"
+
+
 def test_a_host_that_only_ends_like_ibkr_is_not_it(tab):
     load(tab, "https://interactivebrokers.com.example.test/portal/", "<h1>Portfolio</h1>")
     assert read(tab) == {"state": "no_list"}
