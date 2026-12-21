@@ -29,6 +29,9 @@
   const ARIA = new RegExp(`^Download statement for ${DAY}$`);
   const WORDS = new RegExp(`^${DAY}$`);
   const CARD = /^Bilt [A-Za-z ]*Card\s*[•*]+\s*(\d{4})(?: View)?$/;
+  // Since December 2026 the wallet shows a card as a button named for it, with
+  // no last four digits.
+  const CARD_BUTTON = /^Bilt [A-Za-z ]*Card$/;
   const CARD_LINK = /^\/wallet\/transactions\?cardId=([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$/;
   const PAGER = /^(?:(?:load|show|see|view)\s+(?:more|older|earlier|previous)(?:\s+statements?)?|(?:load|show|see|view)\s+all\s+statements?|(?:more|older|earlier|previous)(?:\s+statements?)?|next\s+page)$/i;
   const ID = /^statement-(\d{4}-\d{2}-\d{2})$/;
@@ -179,7 +182,10 @@
       const m = CARD_LINK.exec(a.getAttribute("href") || "");
       return m ? m[1] : "";
     }));
-    return fours.size === 1 && links.size === 1 && !links.has("");
+    const buttons = all('[role="button"][aria-label], button[aria-label]')
+      .filter((el) => shown(el) && CARD_BUTTON.test(tidy(el.getAttribute("aria-label")))).length;
+    // One of each style may be two cards, so that is not one card either.
+    return fours.size + buttons === 1 && links.size === 1 && !links.has("");
   }
 
   const statementButtons = () => all(STATEMENT);

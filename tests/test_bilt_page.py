@@ -25,12 +25,14 @@ def rows(dates, attrs=""):
                    for d in dates)
 
 
-def page(dates=DATES, open_sheet=False, extra_sheet="", opener=None, summary_attrs="", stmt_attrs="", label="Bilt Blue Card", others=""):
+def page(dates=DATES, open_sheet=False, extra_sheet="", opener=None, summary_attrs="", stmt_attrs="", label="Bilt Blue Card", others="", heading=None):
     opener = opener if opener is not None else (
         '<div role="button" tabindex="0" onclick="openStatements()">View statements'
         '<button type="button" aria-label="action-right" onclick="event.stopPropagation()"></button></div>')
+    heading = heading if heading is not None else (
+        f"""<div><span>{label}</span> <span>•••• 4821</span> <button type="button" onclick="hit('view')">View</button></div>""")
     return f"""<main id="wallet"><section id="card">
-      <div><span>{label}</span> <span>•••• 4821</span> <button type="button" onclick="hit('view')">View</button></div>
+      {heading}
       <button type="button" onclick="openSummary()" aria-label="View balance summary" {summary_attrs}><svg width="10" height="10"></svg></button>
       <button type="button" onclick="hit('pay')">Pay card</button>
       <button type="button" onclick="hit('lock')">Lock card</button>
@@ -208,6 +210,49 @@ def test_a_control_for_more_statements_stops(tab):
     load(tab, page(open_sheet=True, extra_sheet="<button>Load more</button>"))
     got = read(tab)
     assert got["docs"] == [] and "only part" in got["why"]
+
+
+# The wallet as Bilt draws it since December 2026: the card is a button in a
+# carousel, named but with no last four digits anywhere on the page.
+def slide(label):
+    return f"""<div role="group" aria-roledescription="slide"><div role="button" tabindex="0" aria-label="{label}" onclick="hit('card')">&nbsp;</div></div>"""
+
+
+NEW_WALLET = slide("Add card") + slide("Bilt Blue Card") + slide("Neighborhood Pass") + slide("Bilt Credits") + "<div><span>Bilt Blue Card</span> <button>Default</button></div>"
+
+
+def test_a_wallet_that_shows_no_card_digits_is_read(tab):
+    load(tab, page(heading=NEW_WALLET))
+    assert read(tab, walk=True) == {"state": "ok", "docs": [doc(d) for d in ISO]}
+    assert pressed(tab) == ["summary", "statements"]
+
+
+def test_a_statement_is_pressed_on_a_wallet_with_no_card_digits(tab):
+    load(tab, page(heading=NEW_WALLET))
+    assert click(tab, doc("2026-08-06")) == {"ok": True}
+    assert pressed(tab) == ["summary", "statements", "stmt:August 06, 2026"]
+
+
+@pytest.mark.parametrize("second", ["Bilt Blue Card", "Bilt Palladium Card"])
+def test_two_cards_in_the_new_wallet_stop_and_press_nothing(tab, second):
+    load(tab, page(heading=NEW_WALLET + slide(second)))
+    got = read(tab, walk=True)
+    assert got["state"] == "stopped" and "one Bilt Card" in got["why"]
+    assert pressed(tab) == []
+
+
+def test_one_card_of_each_style_is_two_cards(tab):
+    load(tab, page(heading=NEW_WALLET, others='<div><span>Bilt Card</span> <span>•••• 9999</span></div>'))
+    got = read(tab, walk=True)
+    assert got["state"] == "stopped" and "one Bilt Card" in got["why"]
+    assert pressed(tab) == []
+
+
+def test_a_wallet_that_names_no_card_stops(tab):
+    load(tab, page(heading=slide("Add card") + slide("Bilt Credits")))
+    got = read(tab, walk=True)
+    assert got["state"] == "stopped" and "one Bilt Card" in got["why"]
+    assert pressed(tab) == []
 
 
 # -- one statement ------------------------------------------------------------
