@@ -7,7 +7,7 @@
   const READY_WAIT_MS = 30000;
   const SETTLE_MS = 1500;
   const MENU_WAIT_MS = 5000;
-  const YEAR_WAIT_MS = 8000;
+  const YEAR_WAIT_MS = 20000;
   const ACCOUNT_WAIT_MS = 15000;
   const OPTION_WAIT_MS = 5000;
   const YEAR_OPTION_ID = /^container-\d+-filterstyledselect-0$/;
@@ -142,6 +142,15 @@
     return menuLink ? { kind: "menu", el: menuLink } : { kind: "anchor", el: anchor };
   }
 
+  // Chase's own "You have no statements available for this period". It goes as
+  // soon as a year or account is chosen, and comes back only once Chase has
+  // answered that there are none.
+  // Each answer draws a new one, so the one there before a choice is never
+  // taken for that choice's (see gone).
+  const notice = () => document.getElementById("noDocumentsAlert-statements");
+  const noStatements = () => !rowNodes().length && shown(notice());
+  // Until the notice there before is gone, nothing drawn is this choice's answer.
+  const gone = (old) => !old || !document.contains(old);
   const firstCellDate = (tr) => rowDate(tidy((tr.querySelector("th, td") || {}).innerText)) || "";
   const rowsWord = () => rowNodes().map((r) => tidy(r.innerText)).join("|");
   const yearPicker = () => document.getElementById("header-filterstyledselect-0");
@@ -153,18 +162,28 @@
     return m ? m[1] : "";
   }
 
+  // Looks again whenever the page changes, and every 150 ms besides. Chrome
+  // runs a hidden tab's timers as little as once a minute, so a wait on timers
+  // alone could outlast the engine's two minutes for one call.
   async function waitFor(test, ms) {
     const end = Date.now() + ms;
-    while (!test()) {
-      if (Date.now() >= end) return false;
-      await sleep(150);
+    let wake = () => {};
+    const watcher = new MutationObserver(() => wake());
+    watcher.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    try {
+      while (!test()) {
+        if (Date.now() >= end) return false;
+        await new Promise((resolve) => { wake = resolve; setTimeout(resolve, 150); });
+      }
+      return true;
+    } finally {
+      watcher.disconnect();
     }
-    return true;
   }
 
   // Where the walk through accounts and years has been, kept on the page
   // between askings, since this file is run afresh each time.
-  const walk = () => (globalThis.__chaseBusinessWalk = globalThis.__chaseBusinessWalk || { done: new Set(), opened: new Set(), passedOver: new Set(), account: null, years: null });
+  const walk = () => (globalThis.__chaseBusinessWalk = globalThis.__chaseBusinessWalk || { done: new Set(), opened: new Set(), passedOver: new Set(), noSection: new Set(), oldNotice: null, account: null, years: null });
 
   async function openYears() {
     if (yearNodes().length) return true;
@@ -178,10 +197,11 @@
     if (!(await openYears())) return { why: "Chase's year picker did not open." };
     const option = yearNodes().find((el) => [tidy(el.textContent), tidy(el.getAttribute("aria-label"))].some((l) => (YEAR_LEADS.exec(l) || [])[1] === year));
     if (!option) return { why: `Chase's year picker no longer offers ${year}.` };
+    const old = walk().oldNotice = notice();
     option.click();
     if (!(await waitFor(() => pickerYear() === year, OPTION_WAIT_MS))) return { why: `Chase did not change to ${year}.` };
     const inYear = () => rowNodes().length > 0 && rowNodes().every((r) => firstCellDate(r).startsWith(year));
-    if (!(await waitFor(inYear, YEAR_WAIT_MS)) && rowNodes().length) return { why: `Chase did not redraw its statements for ${year}.` };
+    if (!(await waitFor(() => gone(old) && (inYear() || noStatements()), YEAR_WAIT_MS))) return { why: `Chase did not redraw its statements for ${year}.` };
     return { moved: true };
   }
 
@@ -196,12 +216,14 @@
   async function chooseAccount(entry) {
     const old = new WeakSet(rowNodes());
     const before = rowsWord();
+    // Kept for the first read of the new account too (readList).
+    const oldNotice = walk().oldNotice = notice();
     const { id } = entry;
     entry.click();
     // By its id, since the page may draw its menu anew.
     const selected = () => { const now = document.getElementById(id); return Boolean(now) && current(now); };
     if (!(await waitFor(selected, ACCOUNT_WAIT_MS))) return { why: "The account chosen does not show as selected." };
-    const redrawn = () => !rowNodes().length || rowNodes().some((r) => !old.has(r)) || rowsWord() !== before;
+    const redrawn = () => gone(oldNotice) && (!rowNodes().length || rowNodes().some((r) => !old.has(r)) || rowsWord() !== before);
     if (!(await waitFor(redrawn, ACCOUNT_WAIT_MS))) return { why: "Chase did not redraw its statements for the account chosen." };
     return { moved: true };
   }
@@ -217,14 +239,19 @@
       w.done.add(on.id);
     }
     // A cardholder's entry can show a year picker over nothing but notices.
-    if (yearPicker() && shown(yearPicker()) && !w.passedOver.has(on.id)) {
+    if (yearPicker() && shown(yearPicker()) && !w.passedOver.has(on.id) && !w.noSection.has(on.id)) {
       if (w.years === null) {
         if (!(await openYears())) return { why: "Chase's year picker did not open." };
         const now = pickerYear();
         w.years = [...yearsOffered()].filter((y) => y !== now).sort().reverse();
         if (!w.years.length) yearPicker().click();
       }
-      if (w.years.length) return chooseYear(w.years.shift());
+      if (w.years.length) {
+        // Left on the list until Chase shows it, so a retry asks for it again.
+        const chosen = await chooseYear(w.years[0]);
+        if (chosen.moved) w.years.shift();
+        return chosen;
+      }
     }
     const next = menu().find((a) => shown(a) && !w.done.has(a.id));
     if (next && !isAccountEntry(next)) return { why: "A menu entry is not one this will press." };
@@ -236,18 +263,17 @@
   }
 
   async function readList({ walk: mayWalk = false } = {}) {
+    // A sync starts by looking at an open tab without walking it, so a walk
+    // left unfinished there by the last one is begun again, whole.
+    if (!mayWalk) delete globalThis.__chaseBusinessWalk;
     if (signedOut()) return { state: "signed_out" };
     let stop = held();
     if (stop) return stop;
     if (!onDocuments()) return { state: "no_list" };
-    const end = Date.now() + READY_WAIT_MS;
-    while (!ready()) {
-      if (Date.now() >= end) return { state: "stopped", why: "Chase did not draw its account menu and document sections." };
-      await sleep(250);
-      if (signedOut()) return { state: "signed_out" };
-      stop = held();
-      if (stop) return stop;
-    }
+    const drawn = await waitFor(() => ready() || signedOut() || Boolean(stop = held()), READY_WAIT_MS);
+    if (signedOut()) return { state: "signed_out" };
+    if (stop) return stop;
+    if (!drawn) return { state: "stopped", why: "Chase did not draw its account menu and document sections." };
     const first = menuText();
     await sleep(SETTLE_MS);
     if (signedOut()) return { state: "signed_out" };
@@ -258,8 +284,18 @@
       return { state: "ok", docs: [], more: true };
     }
     if (account.why) return { state: "stopped", why: account.why };
-    const nodes = accordions().filter((a) => a.id === STATEMENTS);
-    if (!nodes.length && mayWalk) return { state: "ok", docs: [], more: true };
+    const sections = () => accordions().filter((a) => a.id === STATEMENTS);
+    // A debit card has none, live. Any other account without one is said.
+    const { id: onId } = menu().find(current);
+    if (mayWalk && account.code !== "debit") await waitFor(() => sections().length > 0, MENU_WAIT_MS);
+    const nodes = sections();
+    const changed = () => (menu().find(current) || {}).id !== onId;
+    const CHANGED = { state: "stopped", why: "The account on show changed while it was read.", docs: [] };
+    if (changed()) return CHANGED;
+    if (!nodes.length && mayWalk) {
+      walk().noSection.add(onId);
+      return { state: "ok", docs: [], more: true, ...(account.code === "debit" ? {} : { note: `Chase shows no Statements section for ${account.name} ...${account.tail}.` }) };
+    }
     if (!nodes.length) return { state: "stopped", why: "The account on show has no Statements section. Choose another in Chase's menu and sweep again." };
     if (nodes.length !== 1 || !shown(nodes[0])) return { state: "stopped", why: "The Statements section is hidden or drawn twice." };
     if ((nodes[0].getAttribute("aria-expanded") || "").toLowerCase() !== "true") {
@@ -271,7 +307,11 @@
       }
       return { state: "stopped", why: "Chase has the Statements section closed. Open it and sweep again." };
     }
-    if (mayWalk && !rowNodes().length) await waitFor(() => rowNodes().length > 0, YEAR_WAIT_MS);
+    // Neither rows nor that notice is a list that never came, not an empty one.
+    if (mayWalk && !(await waitFor(() => gone(walk().oldNotice) && (rowNodes().length > 0 || noStatements()), YEAR_WAIT_MS))) {
+      return { state: "stopped", why: "Chase showed neither statements nor its notice that there are none. Try again in a moment.", docs: [] };
+    }
+    if (changed()) return CHANGED;
     const yearNow = pickerYear();
     const year = yearNow ? [yearNow, yearNow] : null;
     if (!year) return { state: "stopped", why: "The year picker shows no year." };

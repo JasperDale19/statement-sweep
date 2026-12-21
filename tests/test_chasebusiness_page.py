@@ -1,5 +1,6 @@
 """The Chase Business page logic, in a real Chromium, on stand-in pages. Every
 account and date is invented, and the markup follows PaperPull's survey."""
+import time
 from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright
@@ -57,14 +58,15 @@ def tab():
         b.close()
 
 
-def load(tab, url, body):
+def load(tab, url, body, quick=True):
     tab.goto("about:blank")
     tab.unroute("**/*")
     tab.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body=f"<!doctype html>{body}"))
     tab.goto(url)
-    source = (ROOT / "providers" / "chasebusiness.page.js").read_text() \
-        .replace("READY_WAIT_MS = 30000", "READY_WAIT_MS = 300").replace("SETTLE_MS = 1500", "SETTLE_MS = 50") \
-        .replace("YEAR_WAIT_MS = 8000", "YEAR_WAIT_MS = 300").replace("ACCOUNT_WAIT_MS = 15000", "ACCOUNT_WAIT_MS = 300").replace("OPTION_WAIT_MS = 5000", "OPTION_WAIT_MS = 300")
+    source = (ROOT / "providers" / "chasebusiness.page.js").read_text()
+    if quick:
+        source = source.replace("READY_WAIT_MS = 30000", "READY_WAIT_MS = 300").replace("SETTLE_MS = 1500", "SETTLE_MS = 50") \
+            .replace("YEAR_WAIT_MS = 20000", "YEAR_WAIT_MS = 300").replace("ACCOUNT_WAIT_MS = 15000", "ACCOUNT_WAIT_MS = 300").replace("OPTION_WAIT_MS = 5000", "OPTION_WAIT_MS = 300")
     tab.add_script_tag(content=source)
 
 
@@ -79,7 +81,6 @@ const data = {
   B: {label: 'BUSINESS CARD (...8765)', years: {2026: ['Oct 5, 2026']}},
   C: {label: 'J. SMITH (...8765)', years: null},
 };
-const stuck = window.location.search.includes('stuck');
 let acct = 'A', year = '2026', open = false, expanded = {A: true};
 function draw() {
   const a = data[acct];
@@ -89,6 +90,8 @@ function draw() {
     const opts = open ? Object.keys(a.years).sort().reverse().map((y, i) => `<div role="option" id="container-${i}-filterstyledselect-0">${y}${y === year ? ', current selection' : ''}</div>`).join('') : '';
     const rows = expanded[acct] ? a.years[year].map((d, n) => `<tr id="accountsTable-STATEMENTS-row${n}"><td>${d}</td><td>Statement</td><td>2 pages</td><td><a href="#" id="header-accountsTable-STATEMENTS-row${n}-cell3-downloadDocumentDropdown">${d} Opens menu to save document</a></td></tr>`).join('') : '';
     body = `<button id="button-accountsAccordian-STATEMENTS" aria-expanded="${expanded[acct] ? 'true' : 'false'}">Statements</button><input id="header-filterstyledselect-0" value="${year}">${opts}<table>${rows}</table>`;
+    // As Chase draws it: the notice only once a year is known to be empty.
+    if (expanded[acct] && !a.years[year].length && !window.mute) body += '<div id="noDocumentsAlert-statements">Please note: You have no statements available for this period.</div>';
   }
   document.getElementById('m').innerHTML = menu + body;
 }
@@ -100,6 +103,9 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'button-accountsAccordian-STATEMENTS') { expanded[acct] = true; moves.push('open:' + acct); }
   else if (t.id === 'header-filterstyledselect-0') open = !open;
   else if (t.getAttribute('role') === 'option') { open = false; if (!window.frozen) year = t.textContent.slice(0, 4); else { document.querySelector('input').value = t.textContent.slice(0, 4); return; } moves.push('year:' + year); }
+  // Chase clears the list at once and draws the answer a little later.
+  if (window.slow && open === false) { const now = [acct, year]; const all = data[now[0]].years; const kept = all && all[year];
+    if (kept) { window.mute = true; all[year] = []; draw(); window.realTimeout(() => { window.mute = false; all[now[1]] = kept; draw(); }, 200); return; } }
   draw();
 });
 </script>"""
@@ -130,6 +136,170 @@ def test_a_walk_reads_every_year_of_every_account_and_passes_over_a_cardholder(t
     assert ids == ["chk|4321|2026-09-30", "chk|4321|2025-12-31", "chk|4321|2025-11-30", "card|8765|2026-10-05"]
     assert len(notes) == 1 and "1 Chase entry" in notes[0]
     assert tab.evaluate("moves") == ["year:2025", "account:B", "open:B", "account:C"]
+
+
+def with_empty_years(tab, quick=False):
+    load(tab, CENTER, WORLD, quick=quick)
+    tab.evaluate("() => { window.realTimeout = window.setTimeout.bind(window); for (const y of ['2024', '2023', '2022', '2021']) data.A.years[y] = []; draw(); }")
+
+
+WALKED = ["chk|4321|2026-09-30", "chk|4321|2025-12-31", "chk|4321|2025-11-30", "card|8765|2026-10-05"]
+
+
+def test_empty_years_are_passed_at_once(tab):
+    # With its real waits: each empty year used to take two of eight seconds.
+    with_empty_years(tab)
+    tab.evaluate("window.slow = true")
+    began = time.monotonic()
+    ids, _ = walk_everything(tab)
+    assert ids == WALKED
+    assert time.monotonic() - began < 25
+
+
+def test_a_move_does_not_wait_on_timers_chrome_slows_in_the_background(tab):
+    # In a tab hidden for five minutes Chrome runs timers once a minute. The
+    # page still draws, so a move goes by what it draws.
+    with_empty_years(tab)
+    tab.evaluate("window.slow = true")
+    assert tab.evaluate("__sweep.readList({ walk: true })")["more"] is True
+    tab.evaluate("() => { window.setTimeout = (f, ms, ...a) => window.realTimeout(f, Math.max(ms, 20000), ...a); }")
+    began = time.monotonic()
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert time.monotonic() - began < 5
+    assert tab.evaluate("year") == "2025"
+
+
+def test_a_year_that_shows_neither_statements_nor_the_notice_is_not_called_empty(tab):
+    with_empty_years(tab, quick=True)
+    tab.evaluate("() => { data.A.years['2026'] = []; window.mute = true; draw(); }")
+    got = tab.evaluate("__sweep.readList({ walk: true })")
+    assert got["state"] == "stopped" and "neither" in got["why"]
+
+
+def test_a_year_chosen_that_never_answers_stops(tab):
+    with_empty_years(tab, quick=True)
+    assert tab.evaluate("__sweep.readList({ walk: true })")["more"] is True
+    tab.evaluate("() => { data.A.years['2025'] = []; window.mute = true; }")
+    assert "did not redraw" in tab.evaluate("__sweep.nextView()")["why"]
+
+
+def test_a_year_that_did_not_open_is_asked_for_again(tab):
+    with_empty_years(tab, quick=True)
+    assert tab.evaluate("__sweep.readList({ walk: true })")["more"] is True
+    tab.evaluate("window.frozen = true")
+    assert "why" in tab.evaluate("__sweep.nextView()")
+    tab.evaluate("() => { window.frozen = false; year = '2026'; open = false; draw(); }")
+    assert tab.evaluate("__sweep.readList({ walk: true })")["more"] is True
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert tab.evaluate("year") == "2025"
+
+
+def test_a_new_sync_in_a_kept_tab_starts_its_walk_afresh(tab):
+    load(tab, CENTER, WORLD)
+    tab.evaluate("__sweep.readList({ walk: true })")
+    tab.evaluate("__sweep.nextView()")
+    # The engine first looks at an open tab without walking it.
+    tab.evaluate("__sweep.readList()")
+    tab.evaluate("() => { acct = 'A'; year = '2026'; open = false; draw(); }")
+    assert walk_everything(tab)[0] == WALKED
+
+
+def test_the_last_years_notice_is_not_taken_for_the_new_ones(tab):
+    with_empty_years(tab, quick=True)
+    tab.evaluate("() => { year = '2024'; draw(); }")
+    assert tab.evaluate("__sweep.readList({ walk: true })")["more"] is True
+    # The picker changes first, and Chase draws the year's rows 150 ms later.
+    tab.evaluate("""() => { document.addEventListener('click', (e) => {
+      const t = e.target.closest('[role=option]'); if (!t) return; e.stopPropagation(); e.preventDefault();
+      const y = t.textContent.slice(0, 4); document.querySelector('#header-filterstyledselect-0').value = y;
+      document.querySelectorAll('[role=option]').forEach((o) => o.remove());
+      window.realTimeout(() => { year = y; open = false; draw(); }, 150); }, true); }""")
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert tab.evaluate("document.querySelectorAll('tr').length") > 0
+
+
+def test_a_notice_left_by_the_last_account_is_not_the_new_ones(tab):
+    with_empty_years(tab, quick=True)
+    tab.evaluate("() => { year = '2024'; draw(); }")
+    # The menu moves to the card at once; its list is drawn 150 ms later.
+    tab.evaluate("""() => { const a = document.getElementById('bottom-A'), b = document.getElementById('bottom-B');
+      b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault();
+        a.textContent = data.A.label; b.textContent = data.B.label + ', current selection';
+        window.realTimeout(() => { acct = 'B'; year = '2026'; expanded.B = true; draw(); }, 150); }); }""")
+    # Straight to the next account: every year of this one is done.
+    tab.evaluate("() => { globalThis.__chaseBusinessWalk = { done: new Set(['bottom-A']), opened: new Set(), passedOver: new Set(), noSection: new Set(), account: 'bottom-A', years: [] }; }")
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert [d["id"] for d in tab.evaluate("__sweep.readList({ walk: true })")["docs"]] == ["card|8765|2026-10-05"]
+
+
+def test_a_notice_that_stays_through_the_change_of_year_is_the_last_ones(tab):
+    with_empty_years(tab, quick=True)
+    tab.evaluate("() => { year = '2024'; draw(); }")
+    assert tab.evaluate("__sweep.readList({ walk: true })")["more"] is True
+    # Rows come and go under the old notice, and the new year's come last.
+    tab.evaluate("""() => { document.addEventListener('click', (e) => {
+      const t = e.target.closest('[role=option]'); if (!t) return; e.stopPropagation(); e.preventDefault();
+      const y = t.textContent.slice(0, 4);
+      document.querySelector('table').innerHTML = '<tr id="accountsTable-STATEMENTS-row0"><td>Sep 30, 2026</td></tr>';
+      window.realTimeout(() => { document.querySelector('table').innerHTML = ''; document.querySelector('#header-filterstyledselect-0').value = y; }, 50);
+      window.realTimeout(() => { year = y; open = false; draw(); }, 200); }, true); }""")
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert tab.evaluate("document.querySelectorAll('tr').length") > 0
+
+
+@pytest.mark.parametrize("lasts", [30, 250])
+def test_a_row_that_flashes_under_the_last_accounts_notice_is_no_answer(tab, lasts):
+    with_empty_years(tab, quick=True)
+    tab.evaluate("() => { year = '2024'; draw(); }")
+    tab.evaluate("""(lasts) => { const a = document.getElementById('bottom-A'), b = document.getElementById('bottom-B');
+      b.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault();
+        a.textContent = data.A.label; b.textContent = data.B.label + ', current selection';
+        const t = document.querySelector('table');
+        t.innerHTML = '<tr id="accountsTable-STATEMENTS-row0"><td>Sep 30, 2026</td><td>Statement</td><td>2 pages</td></tr>';
+        window.realTimeout(() => { t.innerHTML = ''; }, lasts);
+        window.realTimeout(() => { acct = 'B'; year = '2026'; expanded.B = true; draw(); }, 280); }); }""", lasts)
+    tab.evaluate("() => { globalThis.__chaseBusinessWalk = { done: new Set(['bottom-A']), opened: new Set(), passedOver: new Set(), noSection: new Set(), account: 'bottom-A', years: [] }; }")
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert [d["id"] for d in tab.evaluate("__sweep.readList({ walk: true })")["docs"]] == ["card|8765|2026-10-05"]
+
+
+def test_an_account_without_statements_is_left_for_the_next_one(tab):
+    # Its year picker belongs to some other section, so its years are not walked.
+    menu = entry(CHK) + entry(CARD, False, "bottom-7700445566")
+    load(tab, CENTER, center(section=False, menu=menu, years=("2026", "2025")))
+    tab.evaluate("""() => { const b = document.getElementById('bottom-7700445566');
+      b.addEventListener('click', () => { b.textContent = 'BUSINESS CARD (...8765), current selection';
+        document.getElementById('bottom-7700112233').textContent = 'BUS COMPLETE CHK (...4321)'; }); }""")
+    assert "note" in tab.evaluate("__sweep.readList({ walk: true })")
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    assert tab.evaluate("pressed") == ["bottom-7700445566"]
+
+
+def test_an_account_changed_by_hand_during_the_read_stops(tab):
+    with_empty_years(tab, quick=True)
+    tab.evaluate("() => { data.A.years['2026'] = []; window.mute = true; expanded.B = true; draw(); }")
+    tab.evaluate("window.realTimeout(() => { window.mute = false; acct = 'B'; draw(); }, 150); 0")
+    got = tab.evaluate("__sweep.readList({ walk: true })")
+    assert got["state"] == "stopped" and "changed while" in got["why"]
+
+
+def test_an_account_without_its_statements_section_is_said_not_passed_silently(tab):
+    load(tab, CENTER, center(section=False))
+    got = tab.evaluate("__sweep.readList({ walk: true })")
+    assert got["state"] == "ok" and got["more"] is True and "no Statements section" in got["note"]
+
+
+def test_a_debit_card_has_no_statements_and_needs_no_note(tab):
+    load(tab, CENTER, center(section=False, menu=entry("BUS TOTAL DEBIT (...1111)")))
+    assert "note" not in tab.evaluate("__sweep.readList({ walk: true })")
+
+
+def test_a_page_that_draws_late_is_read_at_once_however_slow_the_timers(tab):
+    load(tab, CENTER, "<main id=late></main>" + WORLD.replace("\ndraw();\n", "\n", 1), quick=False)
+    tab.evaluate("() => { const real = window.setTimeout.bind(window); real(draw, 500); window.setTimeout = (f, ms, ...a) => real(f, ms < 1000 ? 15000 : ms, ...a); }")
+    began = time.monotonic()
+    assert tab.evaluate("__sweep.readList({ walk: true })")["state"] == "ok"
+    assert time.monotonic() - began < 8
 
 
 @pytest.mark.parametrize("words", ["Pay bills", "Sign out", "Transfer money (...1234)", "Close account (...1234)"])

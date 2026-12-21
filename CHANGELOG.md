@@ -5,6 +5,12 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- A site with several accounts is due when any one of them is. A new checking
+  statement no longer hides a card that is behind.
+- Chase Business reaches every account. It waited about 16 seconds on each
+  year with no statements, and could stall in a background tab before it got
+  to the business card. Empty years are now passed at once, and a list Chase
+  never drew stops with a reason instead of counting as empty.
 - Interactive Brokers no longer signs you out right after you sign in. The
   sync left IBKR's home page for Statements before that page was ready, and
   could also give up while Statements was still loading. It now waits for both.
