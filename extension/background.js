@@ -971,7 +971,7 @@ async function sweep(provider, together = false) {
       await remember(provider, list.docs || []);
       note(provider, `First sync, only new ones from now on: ${ids.length} listed and marked as seen, none saved.`);
       await closeOurs();
-      await chrome.storage.local.set({ [`checked:${provider.id}`]: localIso() });
+      await chrome.storage.local.set({ [`checked:${provider.id}`]: localIso(), [`unfinished:${provider.id}`]: "" });
       return say(provider.id, "ok", `Nothing new. ${ids.length} already there ${ids.length === 1 ? "is" : "are"} left as they are; new ones are saved from now on.`);
     }
 
@@ -1034,7 +1034,8 @@ async function sweep(provider, together = false) {
       // Joined with what is stored now, so a history imported during this
       // sweep is kept rather than written over by the list read at its start.
       for (const id of (await chrome.storage.local.get(key))[key] || []) seen.add(id);
-      await chrome.storage.local.set({ [key]: [...seen] });
+      // Unfinished until the sweep reaches its end (siteStatus in cadence.js).
+      await chrome.storage.local.set({ [key]: [...seen], [`unfinished:${provider.id}`]: localIso() });
       await remember(provider, [doc], true);
       count += 1;
       logs.counted(provider, "saved");
@@ -1087,7 +1088,7 @@ async function sweep(provider, together = false) {
   await closeOurs();
   // Looked, and all there was is saved: the popup waits a few days before
   // asking for this site again, even if a new one is due by its schedule.
-  await chrome.storage.local.set({ [`checked:${provider.id}`]: localIso() });
+  await chrome.storage.local.set({ [`checked:${provider.id}`]: localIso(), [`unfinished:${provider.id}`]: "" });
   // A note is something worth knowing about a sweep that did all it could.
   return say(provider.id, "ok", done, offered);
 }

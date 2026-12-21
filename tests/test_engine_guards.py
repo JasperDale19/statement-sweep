@@ -152,6 +152,24 @@ def test_a_next_view_that_never_answers_is_given_up_and_the_run_ends(engine):
     assert got["board"]["fake"]["text"] == "That did not finish. The page did not answer within 2 minutes."
 
 
+def test_a_sweep_that_saved_some_and_did_not_finish_is_marked_unfinished(engine):
+    got, _, _ = sweep(engine, {"docs": [doc("f1")], "more": True, "hangNext": True}, shrink=True)
+    assert got["board"]["fake"]["state"] == "bad" and got["local"]["seen:fake"] == ["f1"]
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", got["local"]["unfinished:fake"])
+    assert "checked:fake" not in got["local"]
+
+
+def test_a_sweep_that_finishes_settles_an_unfinished_one(engine):
+    got, _, _ = sweep(engine, {"docs": [doc("f1")]}, local={"unfinished:fake": "2026-10-01"})
+    assert got["board"]["fake"]["text"] == "1 new."
+    assert got["local"]["unfinished:fake"] == "" and got["local"]["checked:fake"]
+
+
+def test_a_sweep_that_saved_nothing_leaves_no_unfinished_mark(engine):
+    got, _, _ = sweep(engine, {"docs": [], "more": True, "hangNext": True}, shrink=True)
+    assert got["board"]["fake"]["state"] == "bad" and "unfinished:fake" not in got["local"]
+
+
 def test_stop_cuts_short_a_list_read_that_never_answers(engine):
     got, _, _ = sweep(engine, {"hangList": True}, stop_when="working")
     assert got["board"]["fake"]["state"] == "bad"

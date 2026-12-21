@@ -463,4 +463,38 @@ def test_the_record_reads_arrivals_and_checks(tab):
     stored = {"seen:s": ["a"], "dates:s": {"a": "2026-10-01"}, "arrived:s": {"a": "2026-10-09", "b": "nope"}, "checked:s": "2026-11-01"}
     got = call(tab, "recordOf", stored, "s")
     assert got["arrived"] == {"a": "2026-10-09"} and got["checked"] == "2026-11-01"
-    assert call(tab, "keysFor", "s")[-2:] == ["arrived:s", "checked:s"]
+    assert call(tab, "keysFor", "s")[-3:] == ["arrived:s", "checked:s", "unfinished:s"]
+
+
+# ---- a sweep that saved something and did not finish ---------------------------
+
+def test_a_current_site_whose_sweep_did_not_finish_is_run_again(tab):
+    days = every(12, end=TODAY - timedelta(days=5))
+    got = call(tab, "siteStatus", with_extra({"s": days}, unfinished=TODAY.isoformat()), TODAY.isoformat())
+    assert got["status"] == "due"
+    assert call(tab, "needsRun", got) and call(tab, "isDue", got)
+    assert call(tab, "statusWords", got, TODAY.isoformat()).startswith("Last sync did not finish")
+
+
+@pytest.mark.parametrize("unfinished,checked,want", [
+    ("", "", "current"),
+    ("nope", "", "current"),
+    (TODAY - timedelta(days=2), TODAY - timedelta(days=1), "current"),  # another computer finished since
+    (TODAY, TODAY - timedelta(days=1), "due"),
+    (TODAY, TODAY, "due"),
+])
+def test_only_a_later_finished_sweep_settles_an_unfinished_one(tab, unfinished, checked, want):
+    days = every(12, end=TODAY - timedelta(days=5))
+    got = call(tab, "siteStatus", with_extra({"s": days}, unfinished=str(unfinished), checked=str(checked)), TODAY.isoformat())
+    assert got["status"] == want
+
+
+def test_an_overdue_site_stays_overdue_when_unfinished(tab):
+    days = every(12, end=TODAY - timedelta(days=90))
+    got = call(tab, "siteStatus", with_extra({"s": days}, unfinished=TODAY.isoformat()), TODAY.isoformat())
+    assert got["status"] == "overdue"
+
+
+def test_the_stored_unfinished_day_is_read(tab):
+    assert call(tab, "recordOf", {"seen:s": ["a"], "unfinished:s": "2026-11-01"}, "s")["unfinished"] == "2026-11-01"
+    assert call(tab, "recordOf", {"seen:s": ["a"], "unfinished:s": 7}, "s")["unfinished"] == ""

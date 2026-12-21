@@ -5,6 +5,11 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Bilt Card statements are found again. Bilt's wallet stopped showing the
+  card's last four digits, which Statement Sweep looked for.
+- A site whose sync saved something and then stopped partway is no longer
+  called up to date. It says "Last sync did not finish", and Get New
+  Documents runs it again until a sync of it finishes.
 - TriNet takes you to its sign-in page when you are signed out. Its Paychecks
   page stays blank with no way to sign in, so a sync waited there until it
   gave up. The sweep's own TriNet tab now goes to TriNet's sign-in, and the
