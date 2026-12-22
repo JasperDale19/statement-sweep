@@ -5,6 +5,9 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Spectrum Mobile statements are found again at Spectrum's new address. When
+  Spectrum cannot load its Internet statements, the popup says so and the
+  Mobile ones are still saved.
 - The popup lists sites in order of name, under each of its headings.
 - A site with several accounts is due when any one of them is. A new checking
   statement no longer hides a card that is behind.
