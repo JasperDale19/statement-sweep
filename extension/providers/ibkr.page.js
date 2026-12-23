@@ -19,7 +19,7 @@
   const DOWNLOAD_PDF = /^\s*Download PDF\s*$/i;
   const DEFAULT_STATEMENTS = /^\s*Default Statements\s*$/i;
   const BUTTONS = "button, [role=button], input[type=button], input[type=submit]";
-  const PAGE_WAIT_MS = 15000, ROWS_WAIT_MS = 30000, DIALOG_WAIT_MS = 10000, MONTHS_WAIT_MS = 6500, STRAY_WAIT_MS = 20000;
+  const PAGE_WAIT_MS = 30000, ROWS_WAIT_MS = 30000, DIALOG_WAIT_MS = 10000, MONTHS_WAIT_MS = 6500, STRAY_WAIT_MS = 20000;
 
   const LOGIN_URL_MARKERS = ["/sso/login", "/accountmanagement/expire"];
   const EXPIRED_TITLE = "your session has expired";
@@ -46,6 +46,8 @@
     }
   }
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  // Drawn to be seen, and not still transparent.
+  const drawn = (el) => visible(el) && el.checkVisibility({ opacityProperty: true });
   const optionsOf = (select) => Array.from(select.options, (o) => o.textContent.trim());
   // The Period dropdown offers Monthly with Daily and its other spans. Live,
   // an account under a year old shows no Annual (Daily, Custom Date Range,
@@ -70,20 +72,70 @@
 
   // After sign-in IBKR moves the tab to a regional server (ndcdyn and the
   // like) and shows its portal. Statements live in Account Management on that
-  // same server. In a tab the sweep may walk, it goes there, at most once a
-  // minute so it can never loop; in a tab of yours it asks to carry on in it,
-  // since a second sign-in elsewhere would end this one.
+  // same server. In a tab the sweep may walk, it goes there, once for each
+  // sign-in (or half hour); in a tab of yours it asks to carry on in it, since
+  // a second sign-in elsewhere would end this one.
+  //
+  // Left before the portal is ready, IBKR answers Statements with its expired
+  // page and signs you out, so it is given time to settle first. Its menu
+  // being drawn is the sign of it: the address may be "#/" or "#/dashboard".
   const IBKR_HOST = /(^|\.)interactivebrokers\.(com|co\.uk|ie)$/i;
-  const statementsHere = () => `https://${location.hostname}/AccountManagement/AmAuthentication?action=RM_STATEMENTS`;
-  function notHere(walk) {
-    if (location.protocol !== "https:" || !IBKR_HOST.test(location.hostname)) return { state: "no_list" };
-    if (!walk) return { state: "ready", why: "Signed in to Interactive Brokers in this tab." };
+  const statementsHere = () => `https://${location.hostname}/AccountManagement/AmAuthentication?action=RM_STATEMENTS&service=AM.LOGIN&webaccess=true`;
+  const TO_STATEMENTS = "statementSweepToStatements";
+  const PORTAL_WAIT_MS = 60000, PORTAL_SETTLE_MS = 3000, LEAVING_MS = 30000, ONE_TRY_MS = 30 * 60000;
+  const settling = () => !Array.from(document.querySelectorAll("button, a")).some((el) => (
+    /^\s*Performance & Reports\s*$/i.test(el.textContent) && drawn(el)));
+  // Whether the portal has stayed drawn for PORTAL_SETTLE_MS together.
+  async function settled() {
+    const end = Date.now() + PORTAL_WAIT_MS;
+    let since = null;
+    // Told of every change of route, however quick.
+    const moved = () => { since = null; };
+    window.addEventListener("hashchange", moved);
     try {
-      if (Date.now() - (Number(sessionStorage.getItem("statementSweepToStatements")) || 0) < 60000) {
-        return { state: "stopped", why: "Interactive Brokers did not open Statements. Open Statements in its tab, then run it again.", docs: [] };
+      for (;;) {
+        const now = Date.now();
+        // A sign-in or a question needs you now, not after the wait.
+        if (signedOut() || screenState()) return false;
+        if (settling()) since = null;
+        else if (since === null) since = now;
+        else if (now - since >= PORTAL_SETTLE_MS) return true;
+        if (now >= end) return false;
+        await sleep(250);
       }
-      sessionStorage.setItem("statementSweepToStatements", String(Date.now()));
-    } catch (e) {
+    } finally {
+      window.removeEventListener("hashchange", moved);
+    }
+  }
+  // Null when it has not left for Statements, "walking" while Statements may
+  // still be on its way, or why it stops.
+  function alreadyLeft() {
+    let ago;
+    try { ago = Date.now() - (Number(sessionStorage.getItem(TO_STATEMENTS)) || 0); } catch (e) {
+      return { state: "stopped", why: "Open Statements in Interactive Brokers' tab, then run it again.", docs: [] };
+    }
+    if (ago < LEAVING_MS) return { state: "walking" };
+    if (ago < ONE_TRY_MS) return { state: "stopped", why: "Interactive Brokers did not open Statements. Open Statements in its tab, then run it again.", docs: [] };
+    return null;
+  }
+  async function notHere(walk) {
+    if (location.protocol !== "https:" || !IBKR_HOST.test(location.hostname)) return { state: "no_list" };
+    if (!walk) {
+      // A sync starts by looking at an open tab this way, so it gets its own try.
+      try { sessionStorage.removeItem(TO_STATEMENTS); } catch (e) { /* it runs out by itself */ }
+      return { state: "ready", why: "Signed in to Interactive Brokers in this tab." };
+    }
+    let left = alreadyLeft();
+    if (left) return left;
+    const ready = await settled();
+    // Asked again: the page may have changed, or another read left, meanwhile.
+    if (signedOut()) return { state: "signed_out" };
+    const asked = screenState();
+    if (asked) return asked;
+    if (!ready) return { state: "stopped", why: "Interactive Brokers' home page did not finish loading. Open Statements in its tab, then run it again.", docs: [] };
+    left = alreadyLeft();
+    if (left) return left;
+    try { sessionStorage.setItem(TO_STATEMENTS, String(Date.now())); } catch (e) {
       return { state: "stopped", why: "Open Statements in Interactive Brokers' tab, then run it again.", docs: [] };
     }
     log(`On ${location.hostname}${location.pathname}: going to Statements on this server.`);
@@ -255,23 +307,40 @@
     location.assign(`https://${location.hostname}/sso/Login`);
   }
 
-  async function readList({ walk } = {}) {
-    if (signedOut()) {
-      if (walk) goToSignIn();
-      return { state: "signed_out" };
-    }
+  // A security question or a request to slow down, or null.
+  function screenState() {
     const body = (document.body && document.body.innerText) || "";
-    const screen = `${document.title}\n${body.slice(0, 1500)}`.toLowerCase();
+    // A dialog is read whole, since it can sit after a long page's text.
+    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [role='alertdialog'], [aria-modal='true'], dialog[open]"))
+      .filter(drawn).map((d) => d.innerText).join("\n");
+    const screen = `${document.title}\n${body.slice(0, 1500)}\n${dialogs}`.toLowerCase();
     if (CHALLENGE_MARKERS.some((m) => screen.includes(m))) return { state: "challenge" };
     if (RATE_LIMITS.some((re) => re.test(screen))) {
       return { state: "stopped", why: "Interactive Brokers says to slow down and try later.", docs: [] };
     }
+    return null;
+  }
+
+  async function readList({ walk } = {}) {
+    if (signedOut()) {
+      if (walk) goToSignIn();
+      // A page that asks for the password needs you, so after it the way to
+      // Statements is tried afresh, and never in a loop of its own.
+      if (walk && document.querySelector("input[type='password']")) {
+        try { sessionStorage.removeItem(TO_STATEMENTS); } catch (e) { /* tried again after a minute */ }
+      }
+      return { state: "signed_out" };
+    }
+    const asked = screenState();
+    if (asked) return asked;
     if (!inAccountManagement()) return notHere(walk);
     if (!(await until(hasDefaultStatements, PAGE_WAIT_MS))) {
       if (signedOut()) return { state: "signed_out" };
       log("Account Management is open but shows no Default Statements.");
       return { state: "stopped", why: "Interactive Brokers' Statements page did not show its statement list.", docs: [] };
     }
+
+    try { sessionStorage.removeItem(TO_STATEMENTS); } catch (e) { /* it runs out by itself */ }
 
     const stop = (why, docs = []) => ({ state: "stopped", why, docs });
     const account = accountOnPage();

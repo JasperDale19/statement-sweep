@@ -5,6 +5,43 @@ What changed for people using Statement Sweep, newest first. The version is
 
 ## Unreleased
 
+- Spectrum Mobile statements are found again at Spectrum's new address. When
+  Spectrum cannot load its Internet statements, the popup says so and the
+  Mobile ones are still saved.
+- The popup lists sites in order of name, under each of its headings.
+- A site with several accounts is due when any one of them is. A new checking
+  statement no longer hides a card that is behind.
+- Chase Business reaches every account. It waited about 16 seconds on each
+  year with no statements, and could stall in a background tab before it got
+  to the business card. Empty years are now passed at once, and a list Chase
+  never drew stops with a reason instead of counting as empty.
+- Interactive Brokers no longer signs you out right after you sign in. The
+  sync left IBKR's home page for Statements before that page was ready, and
+  could also give up while Statements was still loading. It now waits for both.
+- Bilt Card statements are found again. Bilt's wallet stopped showing the
+  card's last four digits, which Statement Sweep looked for.
+- A site whose sync saved something and then stopped partway is no longer
+  called up to date. It says "Last sync did not finish", and Get New
+  Documents runs it again until a sync of it finishes.
+- TriNet takes you to its sign-in page when you are signed out. Its Paychecks
+  page stays blank with no way to sign in, so a sync waited there until it
+  gave up. The sweep's own TriNet tab now goes to TriNet's sign-in, and the
+  sync carries on once you are in.
+- Coinbase waits for its Statements page while the page is still loading,
+  up to 45 seconds, instead of stopping after 12 seconds with "showed no
+  months". A sync with many sites at once had made it miss new statements.
+- Robinhood Crypto account statements are saved. They open from a second
+  Robinhood storage address, which Statement Sweep did not trust, so each
+  was refused (and Chrome left a copy in Downloads) and the site stopped
+  after three.
+- Simmons Bank no longer saves every document again on each sync. Simmons
+  gives its documents new ids each time you sign in, so a sync could not
+  tell what it had already saved and saved it all again as a copy. Each
+  document is now known by its kind, date, account and title (two that
+  are alike in all of these may still be saved again, never skipped). The first
+  sync after this update may save the list once more, as it cannot match
+  what was recorded under the old ids; after that only new documents are
+  saved.
 - Northpointe Bank (personal banking) is a new site. Sign in once in its
   tab, and Statement Sweep opens Documents there by itself and saves each
   account's statements, notices and tax forms, All In One Loan included.

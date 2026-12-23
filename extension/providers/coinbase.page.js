@@ -63,6 +63,15 @@
   const ID = /^(\d{4})-(\d{2})$/;
   const TAX_ID = /^tax-(form|report):([A-Za-z0-9_-]{1,80})$/;
   const WAIT_MS = 12000;
+  // While Coinbase's own spinner shows, its months are still coming: a busy
+  // sync, many sites loading at once, can take it well past the quick wait.
+  // The cap leaves most of the engine's two minutes a page call
+  // (PAGE_WAIT_MS) for Load more and the tax lists after it.
+  const SPINNER = "[data-testid='spinner']";
+  const LOADING_MS = 45000;
+  // The whole read, spinner and Load more both, ends by here, leaving the
+  // rest of PAGE_WAIT_MS for the tax lists and the answer's way back.
+  const READ_MS = 90000;
   // As many presses as PaperPull allows, so a list that never ends stops.
   const MAX_LOAD_MORE = 60;
   const GROW_WAIT_MS = 10000;
@@ -162,13 +171,19 @@
   }
 
   // Presses Load more until the list is whole. The rows only ever grow.
-  async function loadAll() {
+  async function loadAll(deadline) {
     for (let presses = 0; ; presses++) {
       if (signedOut()) return { signedOut: true };
       const found = await loadMoreButton();
       if (found.why) return { why: found.why };
       if (found.none) return {};
       if (presses >= MAX_LOAD_MORE) return { why: `Coinbase's list ran past ${MAX_LOAD_MORE} presses of Load more.` };
+      // A press is given its growth wait, the look for the next button after
+      // it and a second for the polls between, so Load more is done by the
+      // deadline.
+      if (Date.now() + GROW_WAIT_MS + LOOK_AGAIN_MS + 1000 > deadline) {
+        return { why: "Coinbase's list was slow to load whole, so this reads only the months shown." };
+      }
       const before = buttons().length;
       found.button.click();
       if (!(await waitFor(() => buttons().length > before, GROW_WAIT_MS))) {
@@ -405,7 +420,8 @@
     // A read for a tab of yours, or the sweep's first look at a tab it kept
     // from an earlier run, ends any card walk that run left behind.
     if (!mayWalk) dropCardWalk();
-    const until = Date.now() + WAIT_MS;
+    const start = Date.now();
+    const until = start + WAIT_MS;
     for (;;) {
       if (signedOut()) return { state: "signed_out" };
       const check = asking();
@@ -429,13 +445,18 @@
       if (!onStatements()) return { state: "no_list" };
       if (buttons().some((b) => monthEnd(labelOf(b) || ""))) break;
       if (Date.now() >= until) {
-        return { state: "stopped", why: "Coinbase's Statements page showed no months.", docs: [] };
+        if (!shown(document.querySelector(SPINNER))) {
+          return { state: "stopped", why: "Coinbase's Statements page showed no months.", docs: [] };
+        }
+        if (Date.now() - start >= LOADING_MS) {
+          return { state: "stopped", why: "Coinbase's Statements page was still loading after 45 seconds.", docs: [] };
+        }
       }
       await sleep(300);
     }
     let loading = null;
     if (mayWalk) {
-      const loaded = await loadAll();
+      const loaded = await loadAll(start + READ_MS);
       if (loaded.signedOut) return { state: "signed_out" };
       loading = loaded.why || null;
     }

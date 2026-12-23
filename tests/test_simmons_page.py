@@ -1,6 +1,7 @@
 """The Simmons Bank page logic, in a real Chromium, on stand-in pages.
 Every value is invented, in the shape of PaperPull's fixtures."""
 import base64
+import hashlib
 import json
 from pathlib import Path
 import pytest
@@ -82,7 +83,12 @@ def read(tab):
 
 
 def fetched(tab, doc_id):
-    return tab.evaluate("(id) => __sweep.fetchPdf({id})", doc_id)
+    return tab.evaluate("(docId) => __sweep.fetchPdf({id: 'any', docId})", doc_id)
+
+
+def key(kind, date, last4, sort):
+    """sort: the title without month names, numbers or case."""
+    return f"{kind}-x{last4}-{date}-t{hashlib.sha256(sort.encode()).hexdigest()[:16]}"
 
 
 GOOD = page_html(rows(DOCS))
@@ -91,9 +97,12 @@ GOOD = page_html(rows(DOCS))
 def test_the_list_is_read_newest_first_with_the_banks_own_dates(tab):
     load(tab, "/documents", GOOD)
     assert read(tab) == {"state": "ok", "docs": [
-        {"id": D1, "date": "2031-10-13", "title": "Loan Periodic Statement October 2031", "method": "fetch"},
-        {"id": D2, "date": "2031-08-20", "title": "Prime Rate Notice August 2031", "method": "fetch"},
-        {"id": D3, "date": "2031-01-24", "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
+        {"id": key("statement", "2031-10-13", "0042", "loan periodic statement"), "docId": D1, "date": "2031-10-13", "kind": "statement",
+         "title": "Loan Periodic Statement October 2031", "method": "fetch"},
+        {"id": key("notice", "2031-08-20", "0042", "prime rate notice"), "docId": D2, "date": "2031-08-20", "kind": "notice",
+         "title": "Prime Rate Notice August 2031", "method": "fetch"},
+        {"id": key("tax", "2031-01-24", "0042", "2030 tax reporting 2031"), "docId": D3, "date": "2031-01-24", "kind": "tax",
+         "title": "2030 Tax Reporting January 2031", "method": "fetch"}]}
 
 
 @pytest.mark.parametrize("path", ["/login", "/logout/now", "/signin"])
@@ -177,14 +186,14 @@ def test_every_account_on_the_list_is_read_at_once(tab):
     load(tab, "/documents", page_html(BOTH_ROWS), answer={"documents": BOTH})
     got = read(tab)
     assert got["state"] == "ok" and "more" not in got
-    assert {(d["id"], d["title"]) for d in got["docs"]} == {
+    assert {(d["docId"], d["title"]) for d in got["docs"]} == {
         (D1, "Loan Periodic Statement October 2031 (x0042)"), (D2, "Prime Rate Notice August 2031 (x0042)"),
         (D3, "2030 Tax Reporting January 2031 (x0042)"), (D4, "Loan Periodic Statement October 2031 (x1234)"),
         (D5, "Checking Statement September 2031 (x1234)")}
     assert len({d["id"] for d in got["docs"]}) == 5
 
 
-def test_the_ids_of_one_account_stay_the_banks_own_with_a_second_account(tab):
+def test_the_ids_of_one_account_stay_the_same_with_a_second_account(tab):
     load(tab, "/documents", GOOD)
     alone = {d["id"]: d["date"] for d in read(tab)["docs"]}
     load(tab, "/documents", page_html(BOTH_ROWS), answer={"documents": BOTH})
@@ -262,3 +271,84 @@ def test_a_refused_pdf_says_signed_out(tab):
 def test_a_bad_id_is_refused_before_any_request(tab):
     load(tab, "/documents", GOOD)
     assert fetched(tab, "../../etc")["ok"] is False
+
+
+def test_ids_stay_the_same_when_the_bank_hands_out_new_document_ids(tab):
+    """Simmons gives every document a new id each session. The sweep must
+    know a statement it saved before, so its id comes from what lasts."""
+    load(tab, "/documents", GOOD)
+    first = {d["id"] for d in read(tab)["docs"]}
+    renamed = [dict(d, documentId="3" + d["documentId"][1:]) for d in DOCS]
+    load(tab, "/documents", GOOD, answer={"documents": renamed})
+    again = read(tab)["docs"]
+    assert {d["id"] for d in again} == first
+    assert {d["docId"] for d in again} == {d["documentId"] for d in renamed}
+
+
+def test_two_documents_alike_in_all_but_their_bank_id_keep_the_banks_ids(tab):
+    """Alike in all that lasts, neither may be taken for the other: each
+    keeps its bank id, so a reordered list can never skip one unsaved."""
+    twin = D1[:-1] + "9"
+    twice = DOCS + [dict(DOCS[1], documentId=twin)]
+    load(tab, "/documents", page_html(rows(twice)), answer={"documents": twice})
+    got = read(tab)
+    alike = key("statement", "2031-10-13", "0042", "loan periodic statement")
+    assert got["state"] == "ok"
+    assert key("notice", "2031-08-20", "0042", "prime rate notice") in {d["id"] for d in got["docs"]}
+    one_word = lambda u: u.replace("-", "")  # noqa: E731
+    assert sorted(d["id"] for d in got["docs"] if d["id"].startswith(alike)) == sorted(
+        [f"{alike}-b{one_word(D1)}", f"{alike}-b{one_word(twin)}"])
+
+
+def test_a_title_that_looks_like_a_repeat_is_its_own_document(tab):
+    titles = ["Rate Update", "Rate Update", "Rate Update:2"]
+    three = [doc(D1[:-1] + str(i + 4), "notice", t, "2031-05-01") for i, t in enumerate(titles)]
+    load(tab, "/documents", page_html(rows(three)), answer={"documents": three})
+    got = read(tab)
+    assert got["state"] == "ok" and len({d["id"] for d in got["docs"]}) == 3
+
+
+def test_no_title_is_in_an_id(tab):
+    load(tab, "/documents", GOOD)
+    assert all("Statement" not in d["id"] and "Notice" not in d["id"] for d in read(tab)["docs"])
+
+
+def test_one_accounts_statements_share_a_series_and_tax_forms_read_as_tax(tab):
+    """cadence.js takes the date out of an id to group one account's
+    statements, and looks for "tax" in it."""
+    months = [doc(D1, "statement", "Loan Periodic Statement October 2031", "2031-10-13"),
+              doc(D2, "statement", "Loan Periodic Statement Sept. 2031", "2031-09-11"),
+              doc(D3, "tax", "Annual Summary", "2031-01-24")]
+    load(tab, "/documents", page_html(rows(months)), answer={"documents": months})
+    ids = sorted(d["id"] for d in read(tab)["docs"])
+    assert ids == sorted([key("statement", "2031-09-11", "0042", "loan periodic statement"),
+                          key("statement", "2031-10-13", "0042", "loan periodic statement"),
+                          key("tax", "2031-01-24", "0042", "annual summary")])
+
+
+def test_a_retitled_document_on_the_same_day_is_a_new_one(tab):
+    load(tab, "/documents", GOOD)
+    before = {d["id"] for d in read(tab)["docs"]}
+    retitled = [dict(DOCS[1], documentTitle="Corrected Loan Statement October 2031")] + [DOCS[0], DOCS[2]]
+    load(tab, "/documents", page_html(rows(retitled)), answer={"documents": retitled})
+    after = {d["id"] for d in read(tab)["docs"]}
+    assert len(after - before) == 1
+
+
+def test_forms_for_different_years_on_one_day_stay_apart(tab):
+    forms = [doc(D1, "tax", "2029 Tax Reporting January 2031", "2031-01-24"),
+             doc(D2, "tax", "2030 Tax Reporting January 2031", "2031-01-24")]
+    load(tab, "/documents", page_html(rows(forms)), answer={"documents": forms})
+    ids = [d["id"] for d in read(tab)["docs"]]
+    assert len(set(ids)) == 2 and not any("-b" in i for i in ids)
+
+
+def test_a_tax_form_for_another_year_listed_alone_later_is_a_new_one(tab):
+    """Simmons may list last year's form, then this year's in its place
+    on the same date: the second must not be taken for the first."""
+    first = [doc(D1, "tax", "2030 Tax Reporting", "2031-12-31")]
+    load(tab, "/documents", page_html(rows(first)), answer={"documents": first})
+    before = read(tab)["docs"][0]["id"]
+    later = [doc(D2, "tax", "2031 Tax Reporting", "2031-12-31")]
+    load(tab, "/documents", page_html(rows(later)), answer={"documents": later})
+    assert read(tab)["docs"][0]["id"] != before

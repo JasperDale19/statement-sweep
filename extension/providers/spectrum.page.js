@@ -34,8 +34,8 @@
   const STATEMENTS = "/billing/statements";
   const DETAIL = "/billing/bill-details";
   const BILLING = "/billing";
-  const MOBILE_LIST = "/billing/mobile-statements";
-  const MOBILE_DETAIL = "/mobile-billing/statement-history";
+  const MOBILE_LIST = "/billing/mobile/statements";
+  const MOBILE_DETAIL = "/billing/mobile/statement-history";
   const ROW_CSS = "a.kite-list-item__action";
   const LINK_CSS = "a[role=link]";
   const BUTTON_CSS = "button, [role=button]";
@@ -98,6 +98,7 @@
   const SIGNED_OUT = "Spectrum signed you out. Sign in and run it again.";
   const CONFIRM = "Spectrum is asking you to confirm something. Finish it in its tab, then run it again.";
   const PAUSE = "Spectrum says to try again later.";
+  const INTERNET_DOWN = "Spectrum could not load its Internet statements, and its own page says so. Run it again later for those.";
 
   const tidy = (s) => (s || "").replace(/\s+/g, " ").trim();
   const log = (text) => { if (globalThis.__sweepLog) globalThis.__sweepLog(text); };
@@ -298,7 +299,9 @@
       return w && typeof w.at === "string" && typeof w.t === "number" && Date.now() - w.t < WALK_AGE_MS ? w : null;
     } catch (e) { return null; }
   }
-  const saveWalk = (at) => { try { sessionStorage.setItem(WALK_KEY, JSON.stringify({ at, t: Date.now() })); } catch (e) { /* not kept */ } };
+  // `down`: Spectrum could not load its Internet statements on this walk.
+  // `again`: how often this walk was sent back to Statements from Mobile.
+  const saveWalk = (at, { down = false, again = 0 } = {}) => { try { sessionStorage.setItem(WALK_KEY, JSON.stringify({ at, down, again, t: Date.now() })); } catch (e) { /* not kept */ } };
   const dropWalk = () => { try { sessionStorage.removeItem(WALK_KEY); } catch (e) { /* not there */ } };
 
   // ---- Internet --------------------------------------------------------
@@ -317,9 +320,12 @@
     return rows;
   }
 
+  // Spectrum's own word, live, that it cannot load the Internet statements.
+  const internetDown = () => !document.querySelector(ROW_CSS) && /bill details unavailable|unable to load your billing statement/.test(bodyText(4000));
+
   // The rows once they have drawn and held still, [] when none drew.
   async function steadyRows() {
-    let last = -1, still = 0;
+    let last = -1, still = 0, down = 0;
     const until = Date.now() + ROWS_WAIT_MS;
     for (;;) {
       const rows = statementRows();
@@ -328,6 +334,8 @@
       last = rows.length;
       if (rows.length && still >= STEADY_READS - 1) return rows;
       if (Date.now() >= until || signedOut()) return rows;
+      down = internetDown() ? down + 1 : 0;
+      if (down >= STEADY_READS) return rows;
       await sleep(250);
     }
   }
@@ -343,10 +351,25 @@
   };
 
   async function readInternet(mayWalk) {
-    if (mayWalk) saveWalk("internet");
+    let again = 0;
+    if (mayWalk) {
+      // Back here from Mobile is a new start, after a sign-in for one. Once is
+      // enough: a page Spectrum moved could otherwise send it round for ever.
+      const before = loadWalk();
+      again = before ? (before.again || 0) + (before.at === "mobile" ? 1 : 0) : 0;
+      if (again > 1) return stop("Spectrum kept sending the tab back to its Statements page, so its Mobile statements were not read.");
+      saveWalk("internet", { again });
+    }
     const rows = await steadyRows();
     if (signedOut()) return { state: "signed_out" };
     if (!rows) return stop("A statement row has no date this can read.");
+    if (!rows.length && internetDown()) {
+      if (!mayWalk) return stop(INTERNET_DOWN);
+      // Mobile statements are on pages of their own, so they are still read,
+      // and the end of the walk says what is missing (ending).
+      saveWalk("internet", { down: true, again });
+      return { state: "ok", docs: [], more: true };
+    }
     if (!rows.length) return stop("The Statements page shows no statements.");
     const count = new Map();
     for (const r of rows) count.set(r.day, (count.get(r.day) || 0) + 1);
@@ -565,10 +588,7 @@
     if (got.why === SIGNED_OUT) return { state: "signed_out" };
     if (got.why === CONFIRM) return { state: "challenge" };
     if (got.why) return stop(got.why);
-    if (got.none) {
-      dropWalk();
-      return { state: "ok", docs: [] };
-    }
+    if (got.none) return ending([]);
     globalThis.__spectrumMobilePressed = Date.now();
     return { state: "walking" };
   }
@@ -579,10 +599,17 @@
     if (!texts) return stop("Spectrum's Mobile statements did not finish showing.");
     const { days, why } = mobileDays(texts);
     if (why) return stop(why);
-    dropWalk();
     const docs = days.map((d) => ({ id: `mobile:${d}`, date: d, title: "Mobile Statement", method: "print" }));
     docs.sort(newestFirst);
-    return { state: "ok", docs };
+    return ending(docs);
+  }
+
+  // The walk's last answer. Its documents are saved either way; stopped, the
+  // site is not called up to date while its Internet statements are missing.
+  function ending(docs) {
+    const walk = loadWalk();
+    dropWalk();
+    return walk && walk.down ? { state: "stopped", why: INTERNET_DOWN, docs } : { state: "ok", docs };
   }
 
   async function showDoc(doc) {
@@ -631,7 +658,7 @@
   }
 
   // What the statement page draws: the drawn texts that are a whole date,
-  // whether one reads "Statement Details", and whether "Mobile" sits beside a date.
+  // whether one reads "Statement details", and whether "Mobile" sits beside a date.
   function detailState() {
     const full = new RegExp(`^(${MONTH_WORDS})\\s+\\d{1,2},\\s+\\d{4}$`, "i");
     const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
@@ -640,7 +667,7 @@
       const raw = el.textContent || "";
       if (!raw.trim() || raw.length > 120 || !drawn(el)) continue;
       const t = tidy(el.innerText);
-      if (t === "Statement Details") out.details = true;
+      if (/^statement details$/i.test(t)) out.details = true;
       if (!full.test(t)) continue;
       if (!out.dates.includes(t)) out.dates.push(t);
       let a = el;
@@ -778,6 +805,9 @@
     if (walk && walk.at === "mobile") {
       if (path === BILLING) return onBilling();
       if (path === MOBILE_LIST) return readMobile();
+      // Not "no_list", which sends the tab back to Statements to begin again,
+      // for as long as Spectrum keeps opening an address this does not know.
+      if (/mobile/.test(path)) return stop("Spectrum's Mobile statements opened at an address this does not know, so they were not read.");
     }
     return { state: "no_list" };
   }
@@ -786,7 +816,7 @@
   function nextView() {
     const walk = loadWalk();
     if (!walk || walk.at !== "internet") { dropWalk(); return { moved: false }; }
-    saveWalk("mobile");
+    saveWalk("mobile", walk);
     leaveFor(BILLING);
     return { moved: true };
   }

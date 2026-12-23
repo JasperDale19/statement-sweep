@@ -1,7 +1,7 @@
 // Built-in sites and the ones you added (sites.js), loaded on each draw.
 import { SITES as PROVIDERS, loadSites } from "./sites.js";
 import { askFor, getFolder } from "./folders.js";
-import { gapKey, gapWords, keysFor, localIso, needsRun, rankOf, shortDate, standingOf, stateOf, statusWords } from "./cadence.js";
+import { gapKey, gapWords, keysFor, localIso, needsRun, shortDate, standingOf, stateOf, statusWords } from "./cadence.js";
 import { OFFERS_ON, detailsKey, hasOffers, liveDetails, offerCounts } from "./offers.js";
 import { countWords, percent, runProgress } from "./progress.js";
 
@@ -52,6 +52,8 @@ const busyIn = (board) => Object.values(board).some((s) => s.state === "working"
 // The lines of the latest run: older lines stay on the board until their
 // site runs again, and are not added into this run's bar.
 const latestRun = (board) => Math.max(0, ...Object.values(board).map((s) => s.run || 0));
+// Every list is in order of name, so a site is always found in one place.
+const byName = (a, b) => a.name.localeCompare(b.name);
 const inRun = (board, id) => Boolean(board[id]) && (board[id].run || 0) === latestRun(board);
 // Stop was pressed in this popup, and the engine has not finished yet.
 let stopping = false;
@@ -309,7 +311,7 @@ function offersPill(provider) {
   return a;
 }
 
-// At rest: the sites that need a look, most in need first, then every other
+// At rest: the sites that need a look, then every other
 // site folded into one row that says how many and when the next is due.
 // A site needs a look when it may have something new, when its last run
 // stopped or waits for you, or when one of its card offers needs you.
@@ -321,9 +323,9 @@ function needsLook(p, board, off) {
   if (needsRun(standing[p.id])) return true;
   return hasOffers(p) && offersOn.includes(p.id) && offerCounts(offerDetails[p.id], today).needs > 0;
 }
-function atRest(board, off, byNeed, skipped) {
-  const look = PROVIDERS.filter((p) => needsLook(p, board, off)).sort(byNeed);
-  const rest = PROVIDERS.filter((p) => !needsLook(p, board, off)).sort(byNeed);
+function atRest(board, off, skipped) {
+  const look = PROVIDERS.filter((p) => needsLook(p, board, off)).sort(byName);
+  const rest = PROVIDERS.filter((p) => !needsLook(p, board, off)).sort(byName);
   const out = [];
   if (look.length) {
     const section = document.createElement("section");
@@ -401,15 +403,6 @@ async function draw() {
   // First draw after opening: tick the sites that need updating.
   if (!picked) picked = new Set(targetsOf(board, off));
   drawHeader(board, off);
-  // Within each run state, what needs you first, as PaperPull's home page
-  // lists it: late, then tax forms and gaps, then too little history, then
-  // up to date; the longest waiting first, then the site list's own order.
-  // A site switched off in Settings goes last: it will not run, whatever its need.
-  const order = (p) => [off.includes(p.id) ? 1 : 0, rankOf(standing[p.id]), -(standing[p.id].ageDays || 0), PROVIDERS.indexOf(p)];
-  const byNeed = (a, b) => {
-    const [x, y] = [order(a), order(b)];
-    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3];
-  };
   // A redraw must not take the keyboard or the scroll position away from you.
   const kept = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : "";
   const top = scroll.scrollTop;
@@ -417,7 +410,7 @@ async function draw() {
   const skipped = (p) => hasResults && !board[p.id] && !off.includes(p.id) && !needsRun(standing[p.id]);
   const stateOf_ = (p) => (board[p.id] ? board[p.id].state : "");
   if (!busy) {
-    scroll.replaceChildren(...atRest(board, off, byNeed, skipped));
+    scroll.replaceChildren(...atRest(board, off, skipped));
   } else {
   // While a sync goes, its sites stay in one list in one order, so the row
   // you are watching does not move as it works and finishes. Only a site
@@ -425,8 +418,7 @@ async function draw() {
   const groupOf = (p) => (stateOf_(p) === "needs_you" ? "needs_you" : inRun(board, p.id) ? "run" : "");
   const sections = [["needs_you", "Needs You"], ["run", "This Sync"], ["", "Not in This Sync"]];
   scroll.replaceChildren(...sections.flatMap(([state, title]) => {
-    // A site's need changes as it saves, so the run's list keeps the site list's own order.
-    const members = PROVIDERS.filter((p) => groupOf(p) === state).sort(state === "run" ? () => 0 : byNeed);
+    const members = PROVIDERS.filter((p) => groupOf(p) === state).sort(byName);
     if (!members.length) return [];
     const section = document.createElement("section");
     section.dataset.state = state;

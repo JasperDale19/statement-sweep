@@ -341,14 +341,6 @@ def test_get_new_runs_all_but_the_up_to_date(tab):
     assert call(tab, "needsRun", never) and not call(tab, "isDue", never)
 
 
-def test_the_order_is_paperpulls_most_in_need_first(tab):
-    ranks = [call(tab, "rankOf", status(tab, {"S": d})) for d in (
-        every(12, end=TODAY - timedelta(days=95)), every(12, end=TODAY - timedelta(days=50)),
-        months(24, skip={10}, start=TODAY - timedelta(days=30 * 23)), every(1), every(12))]
-    ranks.insert(3, call(tab, "rankOf", call(tab, "siteStatus", {}, TODAY.isoformat())))
-    assert ranks == sorted(ranks) and len(set(ranks)) == 6
-
-
 def test_a_dismissed_gap_is_not_shown_or_counted_but_a_new_one_is(tab):
     monthly = [date(2026, m, 28) for m in range(1, 11) if m != 3]
     rec = record({"S": monthly})
@@ -463,4 +455,75 @@ def test_the_record_reads_arrivals_and_checks(tab):
     stored = {"seen:s": ["a"], "dates:s": {"a": "2026-10-01"}, "arrived:s": {"a": "2026-10-09", "b": "nope"}, "checked:s": "2026-11-01"}
     got = call(tab, "recordOf", stored, "s")
     assert got["arrived"] == {"a": "2026-10-09"} and got["checked"] == "2026-11-01"
-    assert call(tab, "keysFor", "s")[-2:] == ["arrived:s", "checked:s"]
+    assert call(tab, "keysFor", "s")[-3:] == ["arrived:s", "checked:s", "unfinished:s"]
+
+
+# ---- a sweep that saved something and did not finish ---------------------------
+
+def test_a_current_site_whose_sweep_did_not_finish_is_run_again(tab):
+    days = every(12, end=TODAY - timedelta(days=5))
+    got = call(tab, "siteStatus", with_extra({"s": days}, unfinished=TODAY.isoformat()), TODAY.isoformat())
+    assert got["status"] == "due"
+    assert call(tab, "needsRun", got) and call(tab, "isDue", got)
+    assert call(tab, "statusWords", got, TODAY.isoformat()).startswith("Last sync did not finish")
+
+
+@pytest.mark.parametrize("unfinished,checked,want", [
+    ("", "", "current"),
+    ("nope", "", "current"),
+    (TODAY - timedelta(days=2), TODAY - timedelta(days=1), "current"),  # another computer finished since
+    (TODAY, TODAY - timedelta(days=1), "due"),
+    (TODAY, TODAY, "due"),
+])
+def test_only_a_later_finished_sweep_settles_an_unfinished_one(tab, unfinished, checked, want):
+    days = every(12, end=TODAY - timedelta(days=5))
+    got = call(tab, "siteStatus", with_extra({"s": days}, unfinished=str(unfinished), checked=str(checked)), TODAY.isoformat())
+    assert got["status"] == want
+
+
+def test_an_overdue_site_stays_overdue_when_unfinished(tab):
+    days = every(12, end=TODAY - timedelta(days=90))
+    got = call(tab, "siteStatus", with_extra({"s": days}, unfinished=TODAY.isoformat()), TODAY.isoformat())
+    assert got["status"] == "overdue"
+
+
+def test_the_stored_unfinished_day_is_read(tab):
+    assert call(tab, "recordOf", {"seen:s": ["a"], "unfinished:s": "2026-11-01"}, "s")["unfinished"] == "2026-11-01"
+    assert call(tab, "recordOf", {"seen:s": ["a"], "unfinished:s": 7}, "s")["unfinished"] == ""
+
+
+# ---- one account behind the others ---------------------------------------------
+
+def two(tab, card_age, n=6, **extra):
+    """Checking 5 days old, and a card whose newest is `card_age` days old."""
+    series = {"chk": every(12, end=TODAY - timedelta(days=5)), "card": every(n, end=TODAY - timedelta(days=card_age))}
+    return call(tab, "siteStatus", with_extra(series, **extra), TODAY.isoformat())
+
+
+@pytest.mark.parametrize("age,want", [(5, "current"), (39, "current"), (40, "due"), (90, "due"), (91, "current")])
+def test_a_site_is_due_when_any_of_its_accounts_is(tab, age, want):
+    # Past three cycles the account is taken for a closed one.
+    s = two(tab, age)
+    assert s["status"] == want and call(tab, "needsRun", s) is (want == "due")
+    if want == "due":
+        assert call(tab, "statusWords", s, TODAY.isoformat()).startswith("Another account's document is due")
+
+
+def test_an_account_with_too_little_history_makes_nothing_due(tab):
+    assert two(tab, 60, n=2)["status"] == "current"
+
+
+def test_an_account_behind_is_left_a_few_days_once_looked_at(tab):
+    assert two(tab, 60, checked=(TODAY - timedelta(days=1)).isoformat())["status"] == "current"
+    assert two(tab, 60, checked=(TODAY - timedelta(days=8)).isoformat())["status"] == "due"
+
+
+def test_tax_forms_never_count_as_an_account_behind(tab):
+    r = record({"chk": every(12, end=TODAY - timedelta(days=5)), "form": every(6, end=TODAY - timedelta(days=60))}, tax=["form"])
+    assert call(tab, "siteStatus", r, TODAY.isoformat())["status"] == "current"
+
+
+def test_an_account_behind_outweighs_the_sites_own_wait(tab):
+    series = {"week": every(8, end=TODAY - timedelta(days=20), gap=7), "three": every(8, end=TODAY - timedelta(days=25), gap=21)}
+    got = call(tab, "siteStatus", with_extra(series, checked=(TODAY - timedelta(days=3)).isoformat()), TODAY.isoformat())
+    assert got["behind"] and call(tab, "needsRun", got)

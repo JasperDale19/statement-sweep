@@ -257,7 +257,7 @@ export function postingLag(arrived = {}, dates = {}, cadence = null, skip = new 
 export const recheckDays = (cadence) => Math.min(7, Math.max(3, Math.round((cadence || 28) / 4)));
 
 // `postsAfter` is the site's typical posting delay (postingLag's `usual`).
-export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrived = {}, checked = "" } = {}, today, { postsAfter = 0 } = {}) {
+export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrived = {}, checked = "", unfinished = "" } = {}, today, { postsAfter = 0 } = {}) {
   const now = todayDay(today);
   const taxIds = new Set(tax);
   const all = new Set([...ids, ...Object.keys(dates)]);
@@ -295,6 +295,24 @@ export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrive
   const nextCheck = checkedDay === null ? null : checkedDay + recheck;
   if ((status === DUE || status === OVERDUE) && checkedDay !== null && newestDay !== null
       && checkedDay >= newestDay && now < nextCheck) status = CHECKED;
+  // A sweep that saved something and then did not finish leaves a recent
+  // document that says nothing of what it never reached (another account, an
+  // older year), so the site is run again until a sweep of it finishes.
+  const unfinishedDay = dayOf(unfinished);
+  const cutShort = unfinishedDay !== null && !(checkedDay !== null && checkedDay > unfinishedDay);
+  if (cutShort && (status === CURRENT || status === CHECKED)) status = DUE;
+  // One account's recent document says nothing of another's (Chase Business:
+  // checking up to date, the card a month behind), so each with a schedule of
+  // its own is looked at too. One quiet for three cycles is taken for closed.
+  const behind = Object.values(bySeries).some((days) => {
+    const every = gapMedian(days);
+    if (!every) return false;
+    const newest = Math.max(...days);
+    const age = now - newest - lagDays;
+    const looked = checkedDay !== null && checkedDay >= newest && now < checkedDay + recheckDays(every);
+    return age > every * 1.3 && age <= every * 3 && !looked;
+  });
+  if (behind && (status === CURRENT || status === CHECKED)) status = DUE;
   const gapSeries = {};
   for (const d of dated) (gapSeries[seriesOf(d.id)] ||= []).push(d.day);
   const allGaps = groupGaps(findGaps(gapSeries));
@@ -314,12 +332,11 @@ export function siteStatus({ ids = [], dates = {}, tax = [], gapsOk = [], arrive
     lagDays,
     checked: checkedDay === null ? null : isoOf(checkedDay),
     nextCheck: status === CHECKED ? isoOf(nextCheck) : null,
+    unfinished: cutShort, behind,
     gaps, gapsDismissed, tax: season,
   };
 }
 
-// The order PaperPull's home page lists accounts in, most in need first.
-const RANK = { [OVERDUE]: 0, [DUE]: 1, tax: 1, gap: 2, [NEVER]: 3, [UNKNOWN]: 4, [CHECKED]: 5, [CURRENT]: 5 };
 // One word for where a site stands, as PaperPull's _account_state: how
 // current it is first, then tax forms waiting, then gaps.
 export function stateOf(s) {
@@ -328,7 +345,6 @@ export function stateOf(s) {
   if (s.gaps.length) return "gap";
   return s.status;
 }
-export const rankOf = (s) => RANK[stateOf(s)] ?? 9;
 // Whether Get New Documents runs it: anything that may have something new,
 // or that has too little history to say. Up to date sites are left out.
 export const needsRun = (s) => stateOf(s) !== CURRENT && stateOf(s) !== CHECKED;
@@ -381,7 +397,8 @@ export function statusWords(s, today, { skipped = false } = {}) {
       break;
     }
     case CHECKED: parts.push(`Checked ${when(s.checked)} · nothing new yet · next check ${when(s.nextCheck)}`); break;
-    case DUE: parts.push(`New one likely · expected around ${when(s.expected)}`); break;
+    case DUE: parts.push(s.unfinished ? "Last sync did not finish · run it again"
+      : s.behind && dayOf(s.expected) > now ? "Another account's document is due" : `New one likely · expected around ${when(s.expected)}`); break;
     case OVERDUE: parts.push(`Overdue by ${s.overdueBy} ${s.overdueBy === 1 ? "day" : "days"} · newest ${when(s.newest)}`); break;
     default: break;
   }
@@ -401,7 +418,7 @@ export const standingOf = (stored, provider, today) => siteStatus(recordOf(store
 // -- the stored record --------------------------------------------------------------
 // chrome.storage.local keys for one site: the ids saved, their dates, and
 // which of them are tax forms.
-export const keysFor = (id) => [`seen:${id}`, `dates:${id}`, `tax:${id}`, `gapsOk:${id}`, `arrived:${id}`, `checked:${id}`];
+export const keysFor = (id) => [`seen:${id}`, `dates:${id}`, `tax:${id}`, `gapsOk:${id}`, `arrived:${id}`, `checked:${id}`, `unfinished:${id}`];
 
 // A site's record as stored, with what its ids say filled in where nothing is
 // stored: a date an id holds, and a tax form an id names. Read-only, so it is
@@ -423,7 +440,8 @@ export function recordOf(stored, id) {
     for (const [k, v] of Object.entries(kept2)) if (dayOf(v) !== null) arrived[k] = v;
   }
   const checked = dayOf(stored[`checked:${id}`]) !== null ? stored[`checked:${id}`] : "";
-  return { ids, dates, tax: [...tax], gapsOk, arrived, checked };
+  const unfinished = dayOf(stored[`unfinished:${id}`]) !== null ? stored[`unfinished:${id}`] : "";
+  return { ids, dates, tax: [...tax], gapsOk, arrived, checked, unfinished };
 }
 
 // What recordOf would add to what is stored, for the engine to keep: an empty

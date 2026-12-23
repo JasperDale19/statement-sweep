@@ -279,7 +279,8 @@ export const PROVIDERS = [
     "fileName": "{date} Robinhood {title}.pdf",
     "family": "click",
     "fileHosts": [
-      "mountain-storage.s3.amazonaws.com"
+      "mountain-storage.s3.amazonaws.com",
+      "robinhood-rhc-statements.s3.amazonaws.com"
     ],
     "postsAfterDays": 5
   },

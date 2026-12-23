@@ -14,11 +14,12 @@
 //
 // Since August or September 2026 a statement's control is an <a href="#">
 // whose click asks api.robinhood.com for a signed link on
-// mountain-storage.s3.amazonaws.com and opens that link in a NEW TAB
+// mountain-storage.s3.amazonaws.com (a crypto account's, since late 2026,
+// on robinhood-rhc-statements.s3.amazonaws.com) and opens that link in a NEW TAB
 // (PaperPull's apps/robinhood/robinhood_site.py, the note above
 // _click_and_capture). No download starts. So each document is "newtab": the
 // engine (capture.js) takes the tab the press opens, fetches the PDF from
-// that one bucket host (the meta's fileHosts), and closes the tab.
+// those bucket hosts only (the meta's fileHosts), and closes the tab.
 // Months offered only as "Download HTML" need printing, and are said.
 //
 // Derived from PaperPull's apps/robinhood/robinhood_site.py (AGPL-3.0).

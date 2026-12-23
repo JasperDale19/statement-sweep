@@ -3,6 +3,7 @@ is a small one-page app, as Spectrum's is: pressing a row moves the address
 in the app, without a page load. Every value here is invented."""
 import base64
 import json
+import time
 from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright
@@ -39,14 +40,14 @@ AUG = internet_row("2026-08-26", "August 26, 2026")
 JUL = internet_row("2026-07-26", "July 26, 2026")
 PRINTABLE = '<button onclick="pressed.push(\'printable:\' + location.search)">View Printable Statement</button>'
 
-MLINK = ('<a role="link" href="javascript:void(0)" onclick="pressed.push(\'mobile-link\');go(\'/billing/mobile-statements\')">'
+MLINK = ('<a role="link" href="javascript:void(0)" onclick="pressed.push(\'mobile-link\');go(\'/billing/mobile/statements\')">'
          'Mobile&nbsp;Account&nbsp;Number:&nbsp;55501</a>')
 ILINK = '<a role="link" href="javascript:void(0)">Internet&nbsp;Account&nbsp;Number:&nbsp;55502</a>'
 MOBILE_IDS = {"2026-09-13": "m-q1", "2026-08-13": "m-q2"}
 
 
 def mrow(day, words, href="javascript:void(0)", extra=""):
-    to = f"/mobile-billing/statement-history?statementId={MOBILE_IDS.get(day, 'm-x')}&newStatementVersion=2"
+    to = f"/billing/mobile/statement-history?statementId={MOBILE_IDS.get(day, 'm-x')}&newStatementVersion=true"
     return (f'<a role="link" href="{href}" onclick="pressed.push(\'mrow:{day}\');go(\'{to}\');return false">'
             f'Statement {words}{extra}</a>')
 
@@ -64,9 +65,9 @@ SECTIONS = ["Account Holder Information", "Previous Balance", "Payments and Cred
 def mobile_statement(heading, extra=""):
     buttons = "".join(f'<button id="accord-{i + 1}-button-0" class="kite-accordion-row__button" aria-expanded="false">{s}</button>'
                       for i, s in enumerate(SECTIONS))
-    return (f'<div>Statement Details</div><div><h2>{heading}</h2><p>Mobile</p></div>{extra}'
+    return (f'<div>Statement details</div><div><h2>{heading}</h2><p>Mobile</p></div>{extra}'
             f'<nav><button aria-expanded="false">Expand Account</button></nav>{buttons}'
-            '<button class="kite-button" onclick="expandAll(this)">Expand&nbsp;All</button><button>Print</button>')
+            '<button class="kite-button" onclick="expandAll(this)">Expand&nbsp;all</button><button>Print</button>')
 
 
 APP = r"""
@@ -77,7 +78,7 @@ const VIEWS = %s;
 const MOBILE = %s;
 function render() {
   let html = VIEWS[location.pathname];
-  if (location.pathname === '/mobile-billing/statement-history') {
+  if (location.pathname === '/billing/mobile/statement-history') {
     html = MOBILE[new URLSearchParams(location.search).get('statementId')];
   }
   document.getElementById('app').innerHTML = html || '<p>Nothing here</p>';
@@ -87,7 +88,7 @@ function expandAll(b) {
   pressed.push('expand');
   setTimeout(() => {
     for (const s of document.querySelectorAll('.kite-accordion-row__button')) s.setAttribute('aria-expanded', 'true');
-    b.textContent = 'Collapse All';
+    b.textContent = 'Collapse all';
   }, 200);
 }
 window.addEventListener('popstate', render);
@@ -379,7 +380,7 @@ def test_nothing_is_pressed_while_signed_out(tab):
 # ---- Mobile list ---------------------------------------------------------
 
 def mobile_site(tab, path="/billing", billing=MLINK + ILINK, mobile_list=MOBILE_LIST, walk="mobile"):
-    load(tab, BASE + path, {"/billing": billing, "/billing/mobile-statements": mobile_list, PAGE: SEP}, mobile={
+    load(tab, BASE + path, {"/billing": billing, "/billing/mobile/statements": mobile_list, PAGE: SEP}, mobile={
         "m-q1": mobile_statement("SEPTEMBER 13, 2026"), "m-q2": mobile_statement("AUGUST 13, 2026")})
     if walk:
         tab.evaluate("(at) => sessionStorage.setItem('__sweepSpectrumWalk', JSON.stringify({at, t: Date.now()}))", walk)
@@ -403,7 +404,7 @@ def test_billing_with_no_mobile_account_lists_none(tab):
 
 
 @pytest.mark.parametrize("billing", [
-    MLINK.replace('href="javascript:void(0)"', 'href="/billing/mobile-statements"'),
+    MLINK.replace('href="javascript:void(0)"', 'href="/billing/mobile/statements"'),
     MLINK + MLINK.replace("55501", "55509"),
     '<a role="link" href="javascript:void(0)">Mobile Account Number: see below</a>' + ILINK,
 ])
@@ -418,21 +419,80 @@ def test_a_mobile_link_not_as_seen_is_not_pressed(tab, billing):
     mrow("2026-09-13", "September 13, 2026"),
 ])
 def test_a_mobile_list_not_as_seen_stops(tab, bad):
-    mobile_site(tab, path="/billing/mobile-statements", mobile_list=MOBILE_LIST + bad)
+    mobile_site(tab, path="/billing/mobile/statements", mobile_list=MOBILE_LIST + bad)
     assert read(tab, walk=True)["state"] == "stopped"
 
 
+# What Spectrum shows, live, while it cannot load the Internet statements.
+DOWN = ("<h2>Bill details unavailable</h2><p>We\u2019re sorry, we were unable to load your billing statement details.</p>")
+
+
+def test_mobile_is_still_read_when_spectrum_cannot_load_internet_statements(tab):
+    load(tab, BASE + PAGE, {PAGE: DOWN, "/billing": MLINK + ILINK, "/billing/mobile/statements": MOBILE_LIST})
+    began = time.monotonic()
+    assert read(tab, walk=True) == {"state": "ok", "docs": [], "more": True}
+    assert time.monotonic() - began < 5
+    assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+    tab.wait_for_url(BASE + "/billing")
+    recipe(tab)
+    assert read(tab, walk=True) == {"state": "walking"}
+    got = read(tab, walk=True)
+    # Saved, and still said: the sync did not get everything.
+    assert got["state"] == "stopped" and [d["id"] for d in got["docs"]] == ["mobile:2026-09-13", "mobile:2026-08-13"]
+    assert "Internet statements" in got["why"]
+
+
+def test_with_no_mobile_account_internet_statements_down_is_said(tab):
+    load(tab, BASE + PAGE, {PAGE: DOWN, "/billing": ILINK})
+    read(tab, walk=True)
+    tab.evaluate("__sweep.nextView()")
+    tab.wait_for_url(BASE + "/billing")
+    recipe(tab)
+    got = read(tab, walk=True)
+    assert got["state"] == "stopped" and "Internet statements" in got["why"]
+
+
+def test_internet_statements_down_in_your_own_tab_stops(tab):
+    load(tab, BASE + PAGE, {PAGE: DOWN})
+    got = read(tab)
+    assert got["state"] == "stopped" and "could not load" in got["why"]
+
+
+def test_a_mobile_page_at_an_address_not_known_stops_rather_than_starting_over(tab):
+    # Answering "no list" sent the tab back to the start, over and over.
+    mobile_site(tab, path="/billing/mobile/statement-list")
+    got = read(tab, walk=True)
+    assert got["state"] == "stopped" and "address" in got["why"]
+
+
+def test_a_walk_sent_back_to_the_start_begins_again_once_only(tab):
+    # Whatever sends the tab back to Statements, a sync never goes round and round.
+    load(tab, BASE + PAGE, {PAGE: SEP + AUG, "/billing": MLINK + ILINK})
+    for want in ("ok", "ok", "stopped"):
+        got = read(tab, walk=True)
+        assert got["state"] == want, got
+        if want == "ok":
+            assert tab.evaluate("__sweep.nextView()") == {"moved": True}
+            tab.wait_for_url(BASE + "/billing")
+            tab.goto(BASE + PAGE)
+            recipe(tab)
+    assert "back to its Statements" in got["why"]
+    # A new sync, which looks at the tab without walking it first, may walk again.
+    read(tab)
+    assert read(tab, walk=True)["state"] == "ok"
+
+
 def test_mobile_pages_outside_a_walk_are_not_the_list(tab):
-    mobile_site(tab, path="/billing/mobile-statements", walk=None)
+    mobile_site(tab, path="/billing/mobile/statements", walk=None)
     assert read(tab, walk=True) == {"state": "no_list"}
 
 
 # ---- Mobile print --------------------------------------------------------
 
 def test_a_mobile_statement_is_shown_expanded_once_and_left_for_billing(tab):
-    mobile_site(tab, path="/billing/mobile-statements", walk=None)
+    mobile_site(tab, path="/billing/mobile/statements", walk=None)
     assert call(tab, "showDoc", mdoc("2026-08-13")) == {"ok": True}
-    assert "/mobile-billing/statement-history?statementId=m-q2" in tab.url
+    assert "/billing/mobile/statement-history?statementId=m-q2" in tab.url
     assert call(tab, "printReady", mdoc("2026-08-13")) == {"ready": True}
     assert tab.evaluate("document.querySelectorAll('.kite-accordion-row__button[aria-expanded=true]').length") == 6
     assert call(tab, "printReady", mdoc("2026-08-13")) == {"ready": True}
@@ -447,16 +507,16 @@ def test_a_mobile_statement_is_shown_expanded_once_and_left_for_billing(tab):
 
 
 def test_print_ready_waits_for_its_page_and_refuses_another_dates(tab):
-    mobile_site(tab, path="/billing/mobile-statements", walk=None)
+    mobile_site(tab, path="/billing/mobile/statements", walk=None)
     assert call(tab, "printReady", mdoc("2026-08-13"))["ready"] is False
-    tab.evaluate("go('/mobile-billing/statement-history?statementId=m-q1')")
+    tab.evaluate("go('/billing/mobile/statement-history?statementId=m-q1')")
     got = call(tab, "printReady", mdoc("2026-08-13"))
     assert got["ok"] is False and "date" in got["why"]
     assert "expand" not in pressed(tab)
 
 
 def test_a_page_showing_another_date_before_expanding_is_refused(tab):
-    load(tab, BASE + "/mobile-billing/statement-history?statementId=m-q2", {}, mobile={
+    load(tab, BASE + "/billing/mobile/statement-history?statementId=m-q2", {}, mobile={
         "m-q2": mobile_statement("AUGUST 13, 2026", extra="<p>JULY 13, 2026</p>")})
     got = call(tab, "printReady", mdoc("2026-08-13"))
     assert got["ok"] is False and "another date" in got["why"]
@@ -465,13 +525,13 @@ def test_a_page_showing_another_date_before_expanding_is_refused(tab):
 
 def test_a_page_with_too_few_sections_is_not_ready_and_not_pressed(tab):
     page = mobile_statement("AUGUST 13, 2026").replace('id="accord-6-button-0"', 'id="other"')
-    load(tab, BASE + "/mobile-billing/statement-history?statementId=m-q2", {}, mobile={"m-q2": page})
+    load(tab, BASE + "/billing/mobile/statement-history?statementId=m-q2", {}, mobile={"m-q2": page})
     assert call(tab, "printReady", mdoc("2026-08-13"))["ready"] is False
     assert pressed(tab) == []
 
 
 def test_one_page_for_two_dates_is_refused(tab):
-    load(tab, BASE + "/mobile-billing/statement-history?statementId=m-q2", {}, mobile={
+    load(tab, BASE + "/billing/mobile/statement-history?statementId=m-q2", {}, mobile={
         "m-q2": mobile_statement("AUGUST 13, 2026")})
     assert call(tab, "printReady", mdoc("2026-08-13")) == {"ready": True}
     tab.evaluate("document.querySelector('h2').textContent = 'JULY 13, 2026';"
@@ -483,8 +543,8 @@ def test_one_page_for_two_dates_is_refused(tab):
 
 
 def test_a_mobile_row_with_an_address_of_its_own_is_not_pressed(tab):
-    bad = mrow("2026-08-13", "August 13, 2026", href="/mobile-billing/statement-history?statementId=m-q2")
-    mobile_site(tab, path="/billing/mobile-statements", walk=None, mobile_list=MOBILE_LIST.replace(AUG_MROW, bad))
+    bad = mrow("2026-08-13", "August 13, 2026", href="/billing/mobile/statement-history?statementId=m-q2")
+    mobile_site(tab, path="/billing/mobile/statements", walk=None, mobile_list=MOBILE_LIST.replace(AUG_MROW, bad))
     got = call(tab, "showDoc", mdoc("2026-08-13"))
     assert got["ok"] is False and "somewhere of its own" in got["why"]
     assert pressed(tab) == []
@@ -501,7 +561,7 @@ def test_show_doc_from_elsewhere_goes_back_to_billing(tab):
 
 
 def test_print_ready_while_signed_out_gives_up(tab):
-    load(tab, BASE + "/mobile-billing/statement-history?statementId=m-q2", {}, mobile={
+    load(tab, BASE + "/billing/mobile/statement-history?statementId=m-q2", {}, mobile={
         "m-q2": mobile_statement("AUGUST 13, 2026") + "<p>Your session has expired</p>"})
     assert call(tab, "printReady", mdoc("2026-08-13")) == {"ok": False, "why": SIGNED_OUT}
     assert pressed(tab) == []
