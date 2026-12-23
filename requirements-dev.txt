@@ -1,6 +1,6 @@
 # What the tests need. The extension itself needs nothing installed.
 pytest==9.2.0
 pytest-xdist==3.9.0
-playwright==1.66.0
+playwright==1.66.1
 pypdf==7.4.2
 pillow==13.0.0
