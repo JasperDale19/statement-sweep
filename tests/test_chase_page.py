@@ -478,3 +478,18 @@ def test_a_year_option_with_screen_reader_words_still_reads_as_its_year(tab, wor
     got = tab.evaluate("__sweep.nextView()")
     assert "cannot read" not in (got.get("why") or "")
 
+
+
+def test_an_ink_card_without_the_word_business_is_left_to_chase_business(tab):
+    ink = "INK CASH (...1357)"
+    load(tab, CENTER, center(card(ink) + card(RESERVE), row("Aug 09, 2026") + row("Sep 30, 2026", ink)))
+    got = read(tab)
+    assert got["state"] == "ok" and [d["id"] for d in got["docs"]] == [f"2026-08-09|Statement|{RESERVE}"]
+
+
+@pytest.mark.parametrize("ink", ["INK CASH (...1357)", "INK BUSINESS PREFERRED (...1357)"])
+def test_a_center_of_ink_cards_alone_points_to_chase_business(tab, ink):
+    load(tab, CENTER, center(card(ink), row("Sep 30, 2026", ink)))
+    got = read(tab)
+    assert got["state"] == "stopped" and "only business accounts" in got["why"] and "Chase Business" in got["why"]
+    assert tab.evaluate("pressed") == []
